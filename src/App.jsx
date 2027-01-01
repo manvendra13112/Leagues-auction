@@ -52,7 +52,15 @@ import {
 // FIREBASE CONFIGURATION (PASTE YOUR CONFIG BELOW FOR VERCEL / GITHUB DEPLOY)
 // ============================================================================
 // PASTE YOUR FIREBASE CONFIG OBJECT BELOW (replace null with { apiKey: ..., ... })
-const MANUAL_FIREBASE_CONFIG = null;
+const MANUAL_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCrNHbdN0GSft_uDEuQtjWetpd8jAaHnhA",
+  authDomain: "leagues-auction.firebaseapp.com",
+  projectId: "leagues-auction",
+  storageBucket: "leagues-auction.firebasestorage.app",
+  messagingSenderId: "20723065871",
+  appId: "1:20723065871:web:3eaf07ba570f1408f52f7a",
+  measurementId: "G-R3553RMGGN"
+};
 
 function resolveFirebaseConfig() {
   try {
