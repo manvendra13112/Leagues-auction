@@ -3064,3 +3064,4 @@ export default function App() {
       <CricketAuctionStudio />
     </ErrorBoundary>
   );
+}
