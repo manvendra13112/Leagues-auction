@@ -1,953 +1,808 @@
 
-import React, { useState, useEffect, useRef, useMemo, useCallback, Component } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, Component } from 'react';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, doc, getDoc, setDoc, onSnapshot, runTransaction } from 'firebase/firestore';
+import {
+  getAuth,
+  signInAnonymously,
+  signInWithCustomToken,
+  onAuthStateChanged
+} from 'firebase/auth';
+import {
+  getFirestore,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+  runTransaction
+} from 'firebase/firestore';
+import {
+  Gavel,
+  Users,
+  MessageSquare,
+  List,
+  Trophy,
+  RefreshCw,
+  Copy,
+  Check,
+  X,
+  Send,
+  Shield,
+  Wifi,
+  WifiOff,
+  Clock,
+  Search,
+  AlertTriangle,
+  Sparkles,
+  LogOut,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  RotateCcw,
+  Globe,
+  Zap,
+  Sliders,
+  Bot,
+  ChevronDown,
+  ChevronUp
+} from 'lucide-react';
 
 // ============================================================================
-// 1. FIREBASE CONFIGURATION HOOK (PASTE YOUR CONFIG BELOW FOR VERCEL/GITHUB)
+// FIREBASE CONFIGURATION (PASTE YOUR CONFIG BELOW FOR VERCEL / GITHUB DEPLOY)
 // ============================================================================
-// When deploying to Vercel/GitHub, replace `null` with your Firebase config object:
-// const MANUAL_FIREBASE_CONFIG = { apiKey: "...", authDomain: "...", projectId: "...", ... };
-const MANUAL_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyCrNHbdN0GSft_uDEuQtjWetpd8jAaHnhA",
-  authDomain: "leagues-auction.firebaseapp.com",
-  projectId: "leagues-auction",
-  storageBucket: "leagues-auction.firebasestorage.app",
-  messagingSenderId: "20723065871",
-  appId: "1:20723065871:web:3eaf07ba570f1408f52f7a",
-  measurementId: "G-R3553RMGGN"
-};
-const STORAGE_PREFIX = 'ca_v13_';
-const BC_CHANNEL_NAME = 'ca_v13_sync';
-const APP_ID = typeof __app_id !== 'undefined' && __app_id ? String(__app_id) : 'leagues-auction-v13';
+// PASTE YOUR FIREBASE CONFIG OBJECT BELOW (replace null with { apiKey: ..., ... })
+const MANUAL_FIREBASE_CONFIG = null;
 
-let fbDb = null;
-let fbAuth = null;
-let fbEnabled = false;
-
-try {
-  const rawCanvasCfg = typeof __firebase_config !== 'undefined' ? __firebase_config : null;
-  const parsedCanvasCfg = rawCanvasCfg
-    ? typeof rawCanvasCfg === 'string'
-      ? JSON.parse(rawCanvasCfg)
-      : rawCanvasCfg
-    : null;
-  const activeCfg = parsedCanvasCfg || MANUAL_FIREBASE_CONFIG;
-
-  if (activeCfg && activeCfg.apiKey && activeCfg.projectId) {
-    const app = getApps().length ? getApp() : initializeApp(activeCfg);
-    fbDb = getFirestore(app);
-    fbAuth = getAuth(app);
-    fbEnabled = true;
+function resolveFirebaseConfig() {
+  try {
+    if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+      return typeof __firebase_config === 'string'
+        ? JSON.parse(__firebase_config)
+        : __firebase_config;
+    }
+  } catch (e) {
+    // Ignore malformed injected config
   }
-} catch {
-  fbDb = null;
-  fbAuth = null;
-  fbEnabled = false;
+  if (MANUAL_FIREBASE_CONFIG && typeof MANUAL_FIREBASE_CONFIG === 'object' && MANUAL_FIREBASE_CONFIG.apiKey) {
+    return MANUAL_FIREBASE_CONFIG;
+  }
+  return null;
 }
 
-const getRoomDocRef = (roomCode) => {
-  if (!fbEnabled || !fbDb || !roomCode) return null;
-  return doc(fbDb, 'artifacts', APP_ID, 'public', 'data', 'cricket_auction_rooms', roomCode);
-};
+const APP_ID = typeof __app_id !== 'undefined' && __app_id ? String(__app_id) : 'leagues-auction-pro-v2';
+const RESOLVED_FIREBASE_CONFIG = resolveFirebaseConfig();
 
-const sanitizeForFirestore = (payload) => {
+let fbApp = null;
+let fbAuth = null;
+let fbDb = null;
+if (RESOLVED_FIREBASE_CONFIG) {
   try {
-    return JSON.parse(JSON.stringify(payload));
-  } catch {
-    return {};
+    fbApp = getApps().length ? getApp() : initializeApp(RESOLVED_FIREBASE_CONFIG);
+    fbAuth = getAuth(fbApp);
+    fbDb = getFirestore(fbApp);
+  } catch (e) {
+    fbApp = null;
+    fbAuth = null;
+    fbDb = null;
   }
-};
+}
+
+const IS_CLOUD_AVAILABLE = Boolean(fbApp && fbAuth && fbDb);
+const LS_ROOM_PREFIX = 'ca_v2_room_';
+const LS_CHAT_PREFIX = 'ca_v2_chat_';
+const LOCAL_BC_NAME = 'ca_v2_broadcast';
 
 // ============================================================================
-// 2. DEFENSIVE LOCAL STORAGE & WEB AUDIO HELPERS
+// INTEGER-LAKH MONEY FORMATTING & OFFICIAL INCREMENTS (ZERO FLOAT BUGS)
+// 100 Lakhs = 1.00 Cr. Example: 2805 = 28.05 Cr, 30 = 30 L, 420 = 4.20 Cr
 // ============================================================================
-const safeGetStorage = (key, fallback = null) => {
-  try {
-    const v = localStorage.getItem(`${STORAGE_PREFIX}${key}`);
-    return v !== null ? v : fallback;
-  } catch {
-    return fallback;
+function formatLakhs(lakhs, currency = 'INR') {
+  const val = Math.max(0, Math.round(Number(lakhs) || 0));
+  const prefix = currency === 'PKR' ? 'PKR ' : '₹';
+  if (val >= 100) {
+    return `${prefix}${(val / 100).toFixed(2)} Cr`;
   }
-};
+  return `${prefix}${val} L`;
+}
 
-const safeSetStorage = (key, val) => {
-  try {
-    localStorage.setItem(`${STORAGE_PREFIX}${key}`, String(val));
-  } catch {
-    // ignore storage errors in restricted webviews
-  }
-};
-
-const clearAppStorage = () => {
-  try {
-    const toRemove = [];
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(STORAGE_PREFIX)) toRemove.push(k);
-    }
-    toRemove.forEach((k) => localStorage.removeItem(k));
-  } catch {
-    // ignore
-  }
-};
-
-const sfx = (() => {
-  let ctx = null;
-  let lastBidTs = 0;
-
-  const getCtx = () => {
-    try {
-      if (typeof window === 'undefined') return null;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      if (!ctx) ctx = new AC();
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-      return ctx;
-    } catch {
-      return null;
-    }
-  };
-
-  const tone = (freq, dur, type = 'sine', gainVal = 0.07) => {
-    try {
-      const c = getCtx();
-      if (!c) return;
-      const osc = c.createOscillator();
-      const gain = c.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, c.currentTime);
-      gain.gain.setValueAtTime(gainVal, c.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
-      osc.connect(gain);
-      gain.connect(c.destination);
-      osc.start();
-      osc.stop(c.currentTime + dur);
-    } catch {
-      // ignore audio errors
-    }
-  };
-
-  return {
-    unlock: () => getCtx(),
-    bid: () => {
-      const now = Date.now();
-      if (now - lastBidTs < 80) return;
-      lastBidTs = now;
-      tone(640, 0.07, 'triangle', 0.08);
-    },
-    tick: (urgent = false) => {
-      tone(urgent ? 920 : 520, 0.04, 'sine', urgent ? 0.06 : 0.035);
-    },
-    sold: () => {
-      tone(523.25, 0.11, 'triangle', 0.08);
-      setTimeout(() => tone(659.25, 0.13, 'triangle', 0.08), 85);
-      setTimeout(() => tone(783.99, 0.2, 'triangle', 0.09), 170);
-    },
-    unsold: () => {
-      tone(290, 0.16, 'sawtooth', 0.05);
-      setTimeout(() => tone(220, 0.22, 'sawtooth', 0.05), 130);
-    }
-  };
-})();
-
-// ============================================================================
-// 3. UTILITIES: CURRENCY, OFFICIAL BID INCREMENTS, CLIPBOARD & SHUFFLE
-// ============================================================================
-const normalizeRoomCode = (raw) =>
-  String(raw || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 8);
-
-const generateRoomCode = () => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i += 1) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-};
-
-const fisherYatesShuffle = (arr) => {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = copy[i];
-    copy[i] = copy[j];
-    copy[j] = tmp;
-  }
-  return copy;
-};
-
-const getBidIncrementLakhs = (currentLakhs, league) => {
-  if (league === 'PSL') {
-    if (currentLakhs < 50) return 5;
+function getOfficialIncrement(currentLakhs, currency = 'INR') {
+  if (currency === 'PKR') {
+    if (currentLakhs < 100) return 5;
     if (currentLakhs < 200) return 10;
-    return 15;
+    if (currentLakhs < 500) return 20;
+    return 25;
   }
-  // IPL Official Slabs: +5L (<1Cr), +10L (1-2Cr), +20L (2-5Cr), +25L (>=5Cr)
+  // IPL (INR)
   if (currentLakhs < 100) return 5;
   if (currentLakhs < 200) return 10;
   if (currentLakhs < 500) return 20;
-  return 25;
-};
-
-const fmtLakhs = (lakhs, league = 'IPL') => {
-  const n = Math.max(0, Math.round(Number(lakhs) || 0));
-  const prefix = league === 'PSL' ? 'PKR ' : '₹';
-  if (n >= 100) return `${prefix}${(n / 100).toFixed(2)} Cr`;
-  return `${prefix}${n} L`;
-};
-
-const fmtIncLakhs = (inc, league = 'IPL') => {
-  const prefix = league === 'PSL' ? '+PKR ' : '+₹';
-  return `${prefix}${inc}L`;
-};
-
-const safeCopyText = async (text) => {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fallback for Instagram WebView
-  }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.top = '0';
-    ta.style.left = '-9999px';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return Boolean(ok);
-  } catch {
-    return false;
-  }
-};
-
-const isSandboxUrl = (url) => {
-  if (!url) return true;
-  const low = url.toLowerCase();
-  return (
-    low.startsWith('about:') ||
-    low.startsWith('blob:') ||
-    low.startsWith('data:') ||
-    low.includes('localhost') ||
-    low.includes('127.0.0.1') ||
-    low.includes('usercontent.goog') ||
-    low.includes('srcdoc')
-  );
-};
-
-// Sliding window of AT MOST 3 bids per active lotId (preserves chat & SOLD cards)
-const appendBidWithWindow = (feed, newBidMsg) => {
-  const list = Array.isArray(feed) ? [...feed, newBidMsg] : [newBidMsg];
-  const targetLotId = newBidMsg.lotId;
-  const bidIndices = [];
-  for (let i = 0; i < list.length; i += 1) {
-    if (list[i] && list[i].type === 'bid' && list[i].lotId === targetLotId) {
-      bidIndices.push(i);
-    }
-  }
-  if (bidIndices.length <= 3) return list.slice(-180);
-  const removeSet = new Set(bidIndices.slice(0, bidIndices.length - 3));
-  return list.filter((_, idx) => !removeSet.has(idx)).slice(-180);
-};
+  if (currentLakhs < 1000) return 25;
+  return 50;
+}
 
 // ============================================================================
-// 4. LEAGUE RULES, ALL 10 IPL FRANCHISES & ALL 8 PSL FRANCHISES
+// FRANCHISE METADATA (10 IPL + 8 PSL)
 // ============================================================================
-const LEAGUE_RULES = {
-  IPL: {
-    name: 'IPL',
-    homeCountry: 'India',
-    localLabel: 'Indian',
+const IPL_TEAMS = [
+  { id: 'CSK', name: 'Chennai Super Kings', short: 'CSK', color: '#F9CD05', text: '#0B132B' },
+  { id: 'DC', name: 'Delhi Capitals', short: 'DC', color: '#004C93', text: '#FFFFFF' },
+  { id: 'GT', name: 'Gujarat Titans', short: 'GT', color: '#1B2133', text: '#DBBE6E' },
+  { id: 'KKR', name: 'Kolkata Knight Riders', short: 'KKR', color: '#3A225D', text: '#F2C029' },
+  { id: 'LSG', name: 'Lucknow Super Giants', short: 'LSG', color: '#00A8E8', text: '#FFFFFF' },
+  { id: 'MI', name: 'Mumbai Indians', short: 'MI', color: '#004BA0', text: '#FFFFFF' },
+  { id: 'PBKS', name: 'Punjab Kings', short: 'PBKS', color: '#DD1F2D', text: '#FFFFFF' },
+  { id: 'RCB', name: 'Royal Challengers Bengaluru', short: 'RCB', color: '#C8102E', text: '#FFFFFF' },
+  { id: 'RR', name: 'Rajasthan Royals', short: 'RR', color: '#EA1A85', text: '#FFFFFF' },
+  { id: 'SRH', name: 'Sunrisers Hyderabad', short: 'SRH', color: '#F26522', text: '#FFFFFF' }
+];
+
+const PSL_TEAMS = [
+  { id: 'ISU', name: 'Islamabad United', short: 'ISU', color: '#D71920', text: '#FFFFFF' },
+  { id: 'KK', name: 'Karachi Kings', short: 'KK', color: '#0284C7', text: '#FFFFFF' },
+  { id: 'LQ', name: 'Lahore Qalandars', short: 'LQ', color: '#16A34A', text: '#FFFFFF' },
+  { id: 'MS', name: 'Multan Sultans', short: 'MS', color: '#059669', text: '#FFFFFF' },
+  { id: 'PZ', name: 'Peshawar Zalmi', short: 'PZ', color: '#FACC15', text: '#0F172A' },
+  { id: 'QG', name: 'Quetta Gladiators', short: 'QG', color: '#6D28D9', text: '#FBBF24' },
+  { id: 'HYD', name: 'Hyderabad Kingsmen', short: 'HYD', color: '#0F766E', text: '#FDE047' },
+  { id: 'RWP', name: 'Rawalpindiz', short: 'RWP', color: '#EA580C', text: '#FFFFFF' }
+];
+
+const MODE_CONFIG = {
+  IPL_MEGA: {
+    id: 'IPL_MEGA',
+    title: 'IPL Mega Auction',
+    badge: 'MEGA',
+    league: 'IPL',
+    currency: 'INR',
+    purseLakhs: 12000, // ₹120.00 Cr
     minSquad: 18,
     maxSquad: 25,
-    maxOverseas: 8,
-    megaPurseLakhs: 13000, // ₹130 Cr
-    minBaseLakhs: 30
+    maxOS: 8,
+    minBaseReserve: 30,
+    teams: IPL_TEAMS,
+    desc: '10 Teams · ₹120 Cr Purse · 360+ Real Players'
   },
-  PSL: {
-    name: 'PSL',
-    homeCountry: 'Pakistan',
-    localLabel: 'Local',
+  IPL_MINI: {
+    id: 'IPL_MINI',
+    title: 'IPL 2027 Mini Auction',
+    badge: 'MINI 2027',
+    league: 'IPL',
+    currency: 'INR',
+    purseLakhs: 12000,
+    minSquad: 18,
+    maxSquad: 25,
+    maxOS: 8,
+    minBaseReserve: 30,
+    teams: IPL_TEAMS,
+    desc: 'Official 2027 Retained Squads & Purses · 180+ Goa Pool'
+  },
+  PSL_MEGA: {
+    id: 'PSL_MEGA',
+    title: 'PSL Mega Auction',
+    badge: 'MEGA',
+    league: 'PSL',
+    currency: 'PKR',
+    purseLakhs: 4500, // PKR 45.00 Cr
     minSquad: 16,
     maxSquad: 20,
-    maxOverseas: 6,
-    megaPurseLakhs: 5000, // PKR 50 Cr
-    minBaseLakhs: 20
+    maxOS: 7,
+    minBaseReserve: 60,
+    teams: PSL_TEAMS,
+    desc: '8 Teams · PKR 45 Cr Purse · 220+ Real Players'
+  },
+  PSL_MINI: {
+    id: 'PSL_MINI',
+    title: 'PSL 2027 Mini Auction',
+    badge: 'MINI 2027',
+    league: 'PSL',
+    currency: 'PKR',
+    purseLakhs: 5050, // PKR 50.50 Cr cap
+    minSquad: 16,
+    maxSquad: 20,
+    maxOS: 7,
+    minBaseReserve: 60,
+    teams: PSL_TEAMS,
+    desc: '2027 Direct Signings & Retentions · 180+ Pool'
   }
 };
 
-// ALL 10 IPL FRANCHISES (CSK, MI, RCB, KKR, SRH, RR, DC, PBKS, GT, LSG)
-const IPL_TEAMS = [
-  {
-    id: 'CSK',
-    name: 'Chennai Super Kings',
-    short: 'CSK',
-    color: '#F9CD05',
-    accent: '#004BA0',
-    miniPurse: 2805, // ₹28.05 Cr
-    retainedNames: ['Ruturaj Gaikwad', 'Sanju Samson', 'Shivam Dube', 'Noor Ahmad', 'Matheesha Pathirana', 'MS Dhoni']
+// ============================================================================
+// REAL OFFICIAL IPL 2027 MINI AUCTION RETAINED SQUADS & EXACT PURSES
+// ============================================================================
+const IPL_2027_RETENTIONS = {
+  CSK: {
+    purse: 2805,
+    players: [
+      'Ruturaj Gaikwad|IND|BAT', 'Sanju Samson|IND|WK', 'Shivam Dube|IND|AR', 'Noor Ahmad|AFG|BOWL',
+      'Dewald Brevis|SA|BAT', 'Liam Livingstone|ENG|AR', 'Jamie Overton|ENG|AR', 'Jack Edwards|AUS|AR',
+      'Akeal Hosein|WI|BOWL', 'Sarfaraz Khan|IND|BAT', 'Ayush Mhatre|IND|BAT', 'Rahul Chahar|IND|BOWL',
+      'Anshul Kamboj|IND|AR', 'Mukesh Choudhary|IND|BOWL', 'Shreyas Gopal|IND|BOWL', 'Urvil Patel|IND|WK',
+      'Gurjapneet Singh|IND|BOWL', 'Kartik Sharma|IND|WK', 'Ramakrishna Ghosh|IND|AR'
+    ]
   },
-  {
-    id: 'MI',
-    name: 'Mumbai Indians',
-    short: 'MI',
-    color: '#004BA0',
-    accent: '#D1AB3E',
-    miniPurse: 3260, // ₹32.60 Cr
-    retainedNames: ['Jasprit Bumrah', 'Suryakumar Yadav', 'Rohit Sharma', 'Tilak Varma', 'Hardik Pandya', 'Naman Dhir']
+  DC: {
+    purse: 3950,
+    players: [
+      'KL Rahul|IND|WK', 'Rishabh Pant|IND|WK', 'Axar Patel|IND|AR', 'Tristan Stubbs|SA|BAT',
+      'David Miller|SA|BAT', 'Kyle Jamieson|NZ|BOWL', 'Lungi Ngidi|SA|BOWL', 'Mukesh Kumar|IND|BOWL',
+      'Prithvi Shaw|IND|BAT', 'Ashutosh Sharma|IND|BAT', 'Sameer Rizvi|IND|BAT', 'Auqib Nabi|IND|BOWL',
+      'Vipraj Nigam|IND|AR', 'Zeeshan Ansari|IND|BOWL', 'Madhav Tiwari|IND|AR', 'Tripurana Vijay|IND|AR'
+    ]
   },
-  {
-    id: 'RCB',
-    name: 'Royal Challengers Bengaluru',
-    short: 'RCB',
-    color: '#D1171B',
-    accent: '#111827',
-    miniPurse: 1415, // ₹14.15 Cr
-    retainedNames: ['Virat Kohli', 'Rajat Patidar', 'Phil Salt', 'Josh Hazlewood', 'Jitesh Sharma', 'Yash Dayal']
+  GT: {
+    purse: 875,
+    players: [
+      'Shubman Gill|IND|BAT', 'Jos Buttler|ENG|WK', 'Rashid Khan|AFG|BOWL', 'Kagiso Rabada|SA|BOWL',
+      'Sai Sudharsan|IND|BAT', 'Mohammed Siraj|IND|BOWL', 'Prasidh Krishna|IND|BOWL', 'Washington Sundar|IND|AR',
+      'Glenn Phillips|NZ|AR', 'Jason Holder|WI|AR', 'Tom Banton|ENG|WK', 'Luke Wood|ENG|BOWL',
+      'Rahul Tewatia|IND|AR', 'Sai Kishore|IND|BOWL', 'Arshad Khan|IND|AR', 'Nishant Sindhu|IND|AR',
+      'Manav Suthar|IND|BOWL', 'Kumar Kushagra|IND|WK', 'Gurnoor Brar|IND|BOWL', 'Jayant Yadav|IND|BOWL',
+      'Ashok Sharma|IND|BOWL', 'Harshal Patel|IND|BOWL'
+    ]
   },
-  {
-    id: 'KKR',
-    name: 'Kolkata Knight Riders',
-    short: 'KKR',
-    color: '#3A225D',
-    accent: '#F2C029',
-    miniPurse: 4165, // ₹41.65 Cr
-    retainedNames: ['Sunil Narine', 'Rinku Singh', 'Varun Chakaravarthy', 'Cameron Green', 'Harshit Rana', 'Ramandeep Singh']
+  KKR: {
+    purse: 4165,
+    players: [
+      'Rinku Singh|IND|BAT', 'Sunil Narine|WI|AR', 'Varun Chakaravarthy|IND|BOWL', 'Cameron Green|AUS|AR',
+      'Finn Allen|NZ|WK', 'Rovman Powell|WI|BAT', 'Tim Seifert|NZ|WK', 'Harshit Rana|IND|BOWL',
+      'Vaibhav Arora|IND|BOWL', 'Angkrish Raghuvanshi|IND|BAT', 'Ramandeep Singh|IND|AR', 'Manish Pandey|IND|BAT',
+      'Kartik Tyagi|IND|BOWL', 'Anukul Roy|IND|AR', 'Prashant Solanki|IND|BOWL', 'Sarthak Ranjan|IND|BAT',
+      'Saurabh Dubey|IND|BOWL'
+    ]
   },
-  {
-    id: 'SRH',
-    name: 'Sunrisers Hyderabad',
-    short: 'SRH',
-    color: '#F26522',
-    accent: '#111827',
-    miniPurse: 4015, // ₹40.15 Cr
-    retainedNames: ['Pat Cummins', 'Heinrich Klaasen', 'Abhishek Sharma', 'Ishan Kishan', 'Travis Head', 'Nitish Kumar Reddy']
+  LSG: {
+    purse: 4745,
+    players: [
+      'Nicholas Pooran|WI|WK', 'Mitchell Marsh|AUS|AR', 'Aiden Markram|SA|BAT', 'Sam Curran|ENG|AR',
+      'Josh Inglis|AUS|WK', 'Kuldeep Yadav|IND|BOWL', 'Mayank Yadav|IND|BOWL', 'Mohsin Khan|IND|BOWL',
+      'Abdul Samad|IND|AR', 'Ayush Badoni|IND|BAT', 'Shahbaz Ahmed|IND|AR', 'Digvesh Rathi|IND|BOWL',
+      'Akash Singh|IND|BOWL', 'Arjun Tendulkar|IND|AR', 'Prince Yadav|IND|BOWL', 'Arshin Kulkarni|IND|AR',
+      'Mukul Choudhary|IND|WK', 'Akshat Raghuwanshi|IND|BAT'
+    ]
   },
-  {
-    id: 'RR',
-    name: 'Rajasthan Royals',
-    short: 'RR',
-    color: '#EA1A85',
-    accent: '#004BA0',
-    miniPurse: 2705, // ₹27.05 Cr
-    retainedNames: ['Yashasvi Jaiswal', 'Ravindra Jadeja', 'Dhruv Jurel', 'Jofra Archer', 'Riyan Parag', 'Sandeep Sharma']
+  MI: {
+    purse: 3260,
+    players: [
+      'Jasprit Bumrah|IND|BOWL', 'Suryakumar Yadav|IND|BAT', 'Rohit Sharma|IND|BAT', 'Tilak Varma|IND|BAT',
+      'Arshdeep Singh|IND|BOWL', 'Quinton de Kock|SA|WK', 'Ryan Rickelton|SA|WK', 'Will Jacks|ENG|AR',
+      'Mitchell Santner|NZ|AR', 'Sherfane Rutherford|WI|BAT', 'Corbin Bosch|SA|AR', 'Naman Dhir|IND|AR',
+      'Shardul Thakur|IND|AR', 'Raj Bawa|IND|AR', 'Ashwani Kumar|IND|BOWL', 'Raghu Sharma|IND|BOWL'
+    ]
   },
-  {
-    id: 'DC',
-    name: 'Delhi Capitals',
-    short: 'DC',
-    color: '#004C93',
-    accent: '#EF1B23',
-    miniPurse: 3950, // ₹39.50 Cr
-    retainedNames: ['KL Rahul', 'Axar Patel', 'Tristan Stubbs', 'Rishabh Pant', 'David Miller', 'Abishek Porel']
+  PBKS: {
+    purse: 1860,
+    players: [
+      'Shreyas Iyer|IND|BAT', 'Hardik Pandya|IND|AR', 'Yuzvendra Chahal|IND|BOWL', 'Marcus Stoinis|AUS|AR',
+      'Marco Jansen|SA|AR', 'Azmatullah Omarzai|AFG|AR', 'Xavier Bartlett|AUS|BOWL', 'Ben Dwarshuis|AUS|BOWL',
+      'Cooper Connolly|AUS|AR', 'Prabhsimran Singh|IND|WK', 'Priyansh Arya|IND|BAT', 'Shashank Singh|IND|BAT',
+      'Harpreet Brar|IND|BOWL', 'Vijaykumar Vyshak|IND|BOWL', 'Yash Thakur|IND|BOWL', 'Musheer Khan|IND|AR',
+      'Suryansh Shedge|IND|AR', 'Vishnu Vinod|IND|WK', 'Harnoor Singh|IND|BAT'
+    ]
   },
-  {
-    id: 'PBKS',
-    name: 'Punjab Kings',
-    short: 'PBKS',
-    color: '#ED1B24',
-    accent: '#D4AF37',
-    miniPurse: 2560, // ₹25.60 Cr
-    retainedNames: ['Shreyas Iyer', 'Arshdeep Singh', 'Yuzvendra Chahal', 'Marcus Stoinis', 'Prabhsimran Singh', 'Shashank Singh']
+  RCB: {
+    purse: 1415,
+    players: [
+      'Virat Kohli|IND|BAT', 'Rajat Patidar|IND|BAT', 'Phil Salt|ENG|WK', 'Josh Hazlewood|AUS|BOWL',
+      'Tim David|AUS|BAT', 'Romario Shepherd|WI|AR', 'Nuwan Thushara|SL|BOWL', 'Jacob Duffy|NZ|BOWL',
+      'Jordan Cox|ENG|WK', 'Bhuvneshwar Kumar|IND|BOWL', 'Krunal Pandya|IND|AR', 'Venkatesh Iyer|IND|AR',
+      'Devdutt Padikkal|IND|BAT', 'Jitesh Sharma|IND|WK', 'Yash Dayal|IND|BOWL', 'Suyash Sharma|IND|BOWL',
+      'Rasikh Dar|IND|BOWL', 'Vicky Ostwal|IND|BOWL', 'Kanishk Chouhan|IND|AR', 'Abhinandan Singh|IND|BOWL'
+    ]
   },
-  {
-    id: 'GT',
-    name: 'Gujarat Titans',
-    short: 'GT',
-    color: '#1B2133',
-    accent: '#DBBE6E',
-    miniPurse: 875, // ₹8.75 Cr
-    retainedNames: ['Shubman Gill', 'Rashid Khan', 'Sai Sudharsan', 'Washington Sundar', 'Prasidh Krishna', 'Rahul Tewatia']
+  RR: {
+    purse: 2705,
+    players: [
+      'Yashasvi Jaiswal|IND|BAT', 'Ravindra Jadeja|IND|AR', 'Dhruv Jurel|IND|WK', 'Riyan Parag|IND|AR',
+      'Jofra Archer|ENG|BOWL', 'Mohammed Shami|IND|BOWL', 'Ravi Bishnoi|IND|BOWL', 'Sandeep Sharma|IND|BOWL',
+      'Nandre Burger|SA|BOWL', 'Donovan Ferreira|SA|WK', 'Lhuan-dre Pretorius|SA|WK', 'Dasun Shanaka|SL|AR',
+      'Vaibhav Sooryavanshi|IND|BAT', 'Shubham Dubey|IND|BAT', 'M. Siddharth|IND|BOWL', 'Sushant Mishra|IND|BOWL',
+      'Aman Rao|IND|BAT', 'Brijesh Sharma|IND|BOWL', 'Yash Raj Punja|IND|BOWL'
+    ]
   },
-  {
-    id: 'LSG',
-    name: 'Lucknow Super Giants',
-    short: 'LSG',
-    color: '#0057E2',
-    accent: '#F36F21',
-    miniPurse: 4745, // ₹47.45 Cr
-    retainedNames: ['Nicholas Pooran', 'Kuldeep Yadav', 'Aiden Markram', 'Mitchell Marsh', 'Mayank Yadav', 'Abdul Samad', 'Ayush Badoni', 'Sam Curran']
+  SRH: {
+    purse: 4015,
+    players: [
+      'Pat Cummins|AUS|BOWL', 'Heinrich Klaasen|SA|WK', 'Ishan Kishan|IND|WK', 'Abhishek Sharma|IND|AR',
+      'Nitish Kumar Reddy|IND|AR', 'T. Natarajan|IND|BOWL', 'Khaleel Ahmed|IND|BOWL', 'Nathan Ellis|AUS|BOWL',
+      'Brydon Carse|ENG|BOWL', 'Eshan Malinga|SL|BOWL', 'Aniket Verma|IND|BAT', 'Smaran Ravichandran|IND|BAT',
+      'Harsh Dubey|IND|AR', 'Salil Arora|IND|WK', 'Shivang Kumar|IND|AR', 'Sakib Hussain|IND|BOWL',
+      'Praful Hinge|IND|BOWL', 'Krains Fuletra|IND|BOWL'
+    ]
   }
-];
-
-// ALL 8 PSL FRANCHISES (IU, KK, LQ, MS, PZ, QG, HK, RWP)
-const PSL_TEAMS = [
-  { id: 'IU', name: 'Islamabad United', short: 'IU', color: '#D91E2A', accent: '#F59E0B', miniPurse: 2600, retainedNames: ['Shadab Khan', 'Naseem Shah', 'Imad Wasim'] },
-  { id: 'KK', name: 'Karachi Kings', short: 'KK', color: '#1D4ED8', accent: '#DC2626', miniPurse: 2900, retainedNames: ['Shan Masood', 'Hasan Ali', 'Mir Hamza'] },
-  { id: 'LQ', name: 'Lahore Qalandars', short: 'LQ', color: '#84CC16', accent: '#14532D', miniPurse: 2500, retainedNames: ['Shaheen Shah Afridi', 'Fakhar Zaman', 'Haris Rauf'] },
-  { id: 'MS', name: 'Multan Sultans', short: 'MS', color: '#059669', accent: '#0EA5E9', miniPurse: 2650, retainedNames: ['Mohammad Rizwan', 'Iftikhar Ahmed', 'Usama Mir'] },
-  { id: 'PZ', name: 'Peshawar Zalmi', short: 'PZ', color: '#FACC15', accent: '#111827', miniPurse: 2700, retainedNames: ['Babar Azam', 'Saim Ayub', 'Mohammad Haris'] },
-  { id: 'QG', name: 'Quetta Gladiators', short: 'QG', color: '#6D28D9', accent: '#F59E0B', miniPurse: 2800, retainedNames: ['Saud Shakeel', 'Mohammad Amir', 'Abrar Ahmed'] },
-  { id: 'HK', name: 'Hyderabad Kingsmen', short: 'HK', color: '#0F766E', accent: '#F59E0B', miniPurse: 3400, retainedNames: ['Salman Ali Agha', 'Khushdil Shah'] },
-  { id: 'RWP', name: 'Rawalpindiz', short: 'RWP', color: '#E11D48', accent: '#1E293B', miniPurse: 3450, retainedNames: ['Mohammad Nawaz', 'Abbas Afridi'] }
-];
-
-const getTeamTemplates = (league) => (league === 'PSL' ? PSL_TEAMS : IPL_TEAMS);
-
-const IPL_SETS_META = [
-  { code: 'M1', name: 'Marquee Set 1' },
-  { code: 'M2', name: 'Marquee Set 2' },
-  { code: 'BA1', name: 'Capped Batters 1' },
-  { code: 'AL1', name: 'Capped All-Rounders 1' },
-  { code: 'WK1', name: 'Capped Wicketkeepers 1' },
-  { code: 'FA1', name: 'Capped Fast Bowlers 1' },
-  { code: 'SP1', name: 'Capped Spinners 1' },
-  { code: 'UBA1', name: 'Uncapped Batters 1' },
-  { code: 'UBA2', name: 'Uncapped Batters 2' },
-  { code: 'UAL1', name: 'Uncapped All-Rounders 1' },
-  { code: 'UAL2', name: 'Uncapped All-Rounders 2' },
-  { code: 'UWK1', name: 'Uncapped Wicketkeepers 1' },
-  { code: 'UFA1', name: 'Uncapped Fast Bowlers 1' },
-  { code: 'UFA2', name: 'Uncapped Fast Bowlers 2' },
-  { code: 'USP1', name: 'Uncapped Spinners 1' },
-  { code: 'BA2', name: 'Capped Batters 2' },
-  { code: 'AL2', name: 'Capped All-Rounders 2' },
-  { code: 'FA2', name: 'Capped Fast Bowlers 2' },
-  { code: 'SP2', name: 'Capped Spinners 2' },
-  { code: 'ACC', name: 'Accelerated Round' }
-];
-
-const PSL_SETS_META = [
-  { code: 'PLAT', name: 'Platinum Set' },
-  { code: 'DIAM', name: 'Diamond Set' },
-  { code: 'GOLD', name: 'Gold Set' },
-  { code: 'SILV1', name: 'Silver Set 1' },
-  { code: 'SILV2', name: 'Silver Set 2' },
-  { code: 'EMER1', name: 'Emerging Set 1' },
-  { code: 'EMER2', name: 'Emerging Set 2' },
-  { code: 'ACC', name: 'Accelerated Round' }
-];
-
-const getSetsMeta = (league) => (league === 'PSL' ? PSL_SETS_META : IPL_SETS_META);
-
-const ROLE_MAP = {
-  BA: 'Batsman',
-  BW: 'Bowler',
-  AR: 'All-Rounder',
-  WK: 'Wicketkeeper'
 };
 
 // ============================================================================
-// 5. OFFICIAL PLAYER DATABASES (WITH EXPANDED DOMESTIC / UNCAPPED SETS)
-// Format: Name|Role(BA/BW/AR/WK)|Country|BaseLakhs|SetCode|PlayedFlag(1/0)
+// REAL OFFICIAL PSL 2027 MINI AUCTION DIRECT SIGNINGS & RETENTIONS
 // ============================================================================
-const RAW_IPL_PLAYERS = `
-Virat Kohli|BA|India|200|M1|1
-Rohit Sharma|BA|India|200|M1|1
-Jasprit Bumrah|BW|India|200|M1|1
-Rishabh Pant|WK|India|200|M1|1
-Shreyas Iyer|BA|India|200|M1|1
-KL Rahul|WK|India|200|M1|1
-Jos Buttler|WK|England|200|M1|1
-Mitchell Starc|BW|Australia|200|M1|1
-Suryakumar Yadav|BA|India|200|M1|1
-Hardik Pandya|AR|India|200|M1|1
-Shubman Gill|BA|India|200|M1|1
-Arshdeep Singh|BW|India|200|M1|1
-Pat Cummins|BW|Australia|200|M2|1
-Travis Head|BA|Australia|200|M2|1
-Heinrich Klaasen|WK|South Africa|200|M2|1
-Sanju Samson|WK|India|200|M2|1
-Yashasvi Jaiswal|BA|India|200|M2|1
-Ruturaj Gaikwad|BA|India|200|M2|1
-Ravindra Jadeja|AR|India|200|M2|1
-Sunil Narine|AR|West Indies|200|M2|1
-Andre Russell|AR|West Indies|200|M2|1
-Rashid Khan|BW|Afghanistan|200|M2|1
-Nicholas Pooran|WK|West Indies|200|M2|1
-Axar Patel|AR|India|200|M2|1
-MS Dhoni|WK|India|200|M2|1
-Rinku Singh|BA|India|200|BA1|1
-Tilak Varma|BA|India|200|BA1|1
-Rajat Patidar|BA|India|150|BA1|1
-Sai Sudharsan|BA|India|150|BA1|1
-Shimron Hetmyer|BA|West Indies|150|BA1|1
-Shashank Singh|BA|India|100|BA1|1
-David Miller|BA|South Africa|150|BA1|1
-Faf du Plessis|BA|South Africa|200|BA1|1
-Devon Conway|BA|New Zealand|200|BA1|1
-Jake Fraser-McGurk|BA|Australia|200|BA1|1
-Aiden Markram|BA|South Africa|200|BA1|1
-Harry Brook|BA|England|200|BA1|1
-Devdutt Padikkal|BA|India|150|BA1|1
-Rahul Tripathi|BA|India|100|BA1|1
-Ajinkya Rahane|BA|India|150|BA1|1
-Mayank Agarwal|BA|India|100|BA1|1
-Prithvi Shaw|BA|India|75|BA1|1
-David Warner|BA|Australia|200|BA1|1
-Kane Williamson|BA|New Zealand|200|BA1|1
-Abhishek Sharma|AR|India|200|AL1|1
-Riyan Parag|AR|India|150|AL1|1
-Shivam Dube|AR|India|150|AL1|1
-Nitish Kumar Reddy|AR|India|150|AL1|1
-Rachin Ravindra|AR|New Zealand|150|AL1|1
-Liam Livingstone|AR|England|200|AL1|1
-Glenn Maxwell|AR|Australia|200|AL1|1
-Marcus Stoinis|AR|Australia|200|AL1|1
-Mitchell Marsh|AR|Australia|200|AL1|1
-Cameron Green|AR|Australia|200|AL1|1
-Sam Curran|AR|England|200|AL1|1
-Venkatesh Iyer|AR|India|200|AL1|1
-Washington Sundar|AR|India|200|AL1|1
-Krunal Pandya|AR|India|200|AL1|1
-Harshal Patel|AR|India|200|AL1|1
-Shardul Thakur|AR|India|200|AL1|1
-Marco Jansen|AR|South Africa|150|AL1|1
-Will Jacks|AR|England|200|AL1|1
-Deepak Hooda|AR|India|75|AL1|1
-Phil Salt|WK|England|200|WK1|1
-Dhruv Jurel|WK|India|150|WK1|1
-Ishan Kishan|WK|India|200|WK1|1
-Jitesh Sharma|WK|India|100|WK1|1
-Quinton de Kock|WK|South Africa|200|WK1|1
-Rahmanullah Gurbaz|WK|Afghanistan|200|WK1|1
-Jonny Bairstow|WK|England|200|WK1|1
-Josh Inglis|WK|Australia|200|WK1|1
-Ryan Rickelton|WK|South Africa|100|WK1|1
-Tristan Stubbs|WK|South Africa|150|WK1|1
-KS Bharat|WK|India|75|WK1|1
-Matheesha Pathirana|BW|Sri Lanka|150|FA1|1
-Josh Hazlewood|BW|Australia|200|FA1|1
-Harshit Rana|BW|India|100|FA1|1
-Mohammed Siraj|BW|India|200|FA1|1
-Mayank Yadav|BW|India|150|FA1|1
-Trent Boult|BW|New Zealand|200|FA1|1
-Kagiso Rabada|BW|South Africa|200|FA1|1
-Jofra Archer|BW|England|200|FA1|1
-Mohammed Shami|BW|India|200|FA1|1
-Bhuvneshwar Kumar|BW|India|200|FA1|1
-T Natarajan|BW|India|200|FA1|1
-Khaleel Ahmed|BW|India|200|FA1|1
-Avesh Khan|BW|India|200|FA1|1
-Prasidh Krishna|BW|India|200|FA1|1
-Deepak Chahar|BW|India|200|FA1|1
-Mukesh Kumar|BW|India|200|FA1|1
-Akash Deep|BW|India|100|FA1|1
-Anrich Nortje|BW|South Africa|200|FA1|1
-Lockie Ferguson|BW|New Zealand|200|FA1|1
-Mark Wood|BW|England|200|FA1|1
-Varun Chakaravarthy|BW|India|200|SP1|1
-Kuldeep Yadav|BW|India|200|SP1|1
-Ravi Bishnoi|BW|India|150|SP1|1
-Yuzvendra Chahal|BW|India|200|SP1|1
-Ravichandran Ashwin|BW|India|200|SP1|1
-Noor Ahmad|BW|Afghanistan|200|SP1|1
-Wanindu Hasaranga|BW|Sri Lanka|200|SP1|1
-Maheesh Theekshana|BW|Sri Lanka|200|SP1|1
-Adam Zampa|BW|Australia|200|SP1|1
-Rahul Chahar|BW|India|100|SP1|1
-Mitchell Santner|AR|New Zealand|200|SP1|1
-Keshav Maharaj|BW|South Africa|75|SP1|1
-Mujeeb Ur Rahman|BW|Afghanistan|200|SP1|1
-Nehal Wadhera|BA|India|30|UBA1|1
-Angkrish Raghuvanshi|BA|India|30|UBA1|1
-Sameer Rizvi|BA|India|30|UBA1|1
-Abhinav Manohar|BA|India|30|UBA1|1
-Naman Dhir|BA|India|30|UBA1|1
-Ashutosh Sharma|BA|India|30|UBA1|1
-Ayush Badoni|BA|India|30|UBA1|1
-Priyansh Arya|BA|India|30|UBA1|1
-Vaibhav Suryavanshi|BA|India|30|UBA1|1
-Shaik Rasheed|BA|India|30|UBA1|1
-Swastik Chikara|BA|India|30|UBA2|1
-Andre Siddarth|BA|India|30|UBA2|0
-Musheer Khan|BA|India|30|UBA2|0
-Atharva Taide|BA|India|30|UBA2|1
-Anmolpreet Singh|BA|India|30|UBA2|1
-Shubham Dubey|BA|India|30|UBA2|1
-Aniket Verma|BA|India|30|UBA2|1
-Ayush Mhatre|BA|India|30|UBA2|1
-Sarfaraz Khan|BA|India|50|UBA2|1
-Yash Dhull|BA|India|30|UBA2|1
-Ramandeep Singh|AR|India|30|UAL1|1
-Abdul Samad|AR|India|30|UAL1|1
-Shahrukh Khan|AR|India|30|UAL1|1
-Rahul Tewatia|AR|India|30|UAL1|1
-Mahipal Lomror|AR|India|50|UAL1|1
-Vijay Shankar|AR|India|30|UAL1|1
-Nishant Sindhu|AR|India|30|UAL1|1
-Anshul Kamboj|AR|India|30|UAL1|1
-Vipraj Nigam|AR|India|30|UAL2|1
-Suryansh Shedge|AR|India|30|UAL2|1
-Arshin Kulkarni|AR|India|30|UAL2|1
-Swapnil Singh|AR|India|30|UAL2|1
-Harpreet Brar|AR|India|30|UAL2|1
-R Sai Kishore|AR|India|75|UAL2|1
-Shahbaz Ahmed|AR|India|100|UAL2|1
-Rajvardhan Hangargekar|AR|India|30|UAL2|1
-Prabhsimran Singh|WK|India|30|UWK1|1
-Abishek Porel|WK|India|30|UWK1|1
-Robin Minz|WK|India|30|UWK1|1
-Kumar Kushagra|WK|India|30|UWK1|1
-Vishnu Vinod|WK|India|30|UWK1|1
-Aryan Juyal|WK|India|30|UWK1|1
-Luvnith Sisodia|WK|India|30|UWK1|0
-Vansh Bedi|WK|India|30|UWK1|0
-Urvil Patel|WK|India|30|UWK1|1
-Anuj Rawat|WK|India|30|UWK1|1
-Yash Dayal|BW|India|30|UFA1|1
-Vaibhav Arora|BW|India|30|UFA1|1
-Rasikh Salam|BW|India|30|UFA1|1
-Akash Madhwal|BW|India|30|UFA1|1
-Mohsin Khan|BW|India|30|UFA1|1
-Yash Thakur|BW|India|30|UFA1|1
-Vyshak Vijaykumar|BW|India|30|UFA1|1
-Simarjeet Singh|BW|India|30|UFA1|1
-Sandeep Sharma|BW|India|50|UFA2|1
-Mohit Sharma|BW|India|50|UFA2|1
-Tushar Deshpande|BW|India|100|UFA2|1
-Mukesh Choudhary|BW|India|30|UFA2|1
-Ashwani Kumar|BW|India|30|UFA2|1
-Gurjapneet Singh|BW|India|30|UFA2|0
-Kuldeep Sen|BW|India|75|UFA2|1
-Vidwath Kaverappa|BW|India|30|UFA2|1
-Suyash Sharma|BW|India|30|USP1|1
-Mayank Markande|BW|India|30|USP1|1
-Manav Suthar|BW|India|30|USP1|1
-Digvesh Rathi|BW|India|30|USP1|1
-Vignesh Puthur|BW|India|30|USP1|1
-Karn Sharma|BW|India|50|USP1|1
-Shreyas Gopal|BW|India|30|USP1|1
-M Siddharth|BW|India|30|USP1|1
-Zeeshan Ansari|BW|India|30|USP1|1
-Rovman Powell|BA|West Indies|150|BA2|1
-Sherfane Rutherford|BA|West Indies|150|BA2|1
-Tim David|BA|Australia|200|BA2|1
-Dewald Brevis|BA|South Africa|75|BA2|1
-Rilee Rossouw|BA|South Africa|200|BA2|1
-Finn Allen|BA|New Zealand|200|BA2|1
-Glenn Phillips|BA|New Zealand|200|BA2|1
-Daryl Mitchell|BA|New Zealand|200|BA2|1
-Pathum Nissanka|BA|Sri Lanka|75|BA2|0
-Ben Duckett|BA|England|200|BA2|0
-Jacob Bethell|AR|England|125|BA2|1
-Manish Pandey|BA|India|75|BA2|1
-Karun Nair|BA|India|30|BA2|1
-Nitish Rana|BA|India|150|BA2|1
-Jason Holder|AR|West Indies|200|AL2|1
-Romario Shepherd|AR|West Indies|150|AL2|1
-Azmatullah Omarzai|AR|Afghanistan|150|AL2|1
-Mohammad Nabi|AR|Afghanistan|150|AL2|1
-Moeen Ali|AR|England|200|AL2|1
-Jamie Overton|AR|England|150|AL2|1
-Aaron Hardie|AR|Australia|125|AL2|1
-Corbin Bosch|AR|South Africa|75|AL2|1
-Kamindu Mendis|AR|Sri Lanka|75|AL2|1
-Sikandar Raza|AR|Zimbabwe|125|AL2|1
-Michael Bracewell|AR|New Zealand|150|AL2|1
-Gerald Coetzee|BW|South Africa|125|FA2|1
-Lungi Ngidi|BW|South Africa|100|FA2|1
-Nandre Burger|BW|South Africa|125|FA2|1
-Nathan Ellis|BW|Australia|125|FA2|1
-Spencer Johnson|BW|Australia|200|FA2|1
-Xavier Bartlett|BW|Australia|75|FA2|1
-Reece Topley|BW|England|75|FA2|1
-Gus Atkinson|BW|England|200|FA2|0
-Brydon Carse|BW|England|100|FA2|1
-Fazalhaq Farooqi|BW|Afghanistan|200|FA2|1
-Naveen-ul-Haq|BW|Afghanistan|200|FA2|1
-Mustafizur Rahman|BW|Bangladesh|200|FA2|1
-Nuwan Thushara|BW|Sri Lanka|75|FA2|1
-Alzarri Joseph|BW|West Indies|200|FA2|1
-Matt Henry|BW|New Zealand|200|FA2|1
-Ishant Sharma|BW|India|75|FA2|1
-Jaydev Unadkat|BW|India|100|FA2|1
-Umran Malik|BW|India|75|FA2|1
-Tabraiz Shamsi|BW|South Africa|200|SP2|1
-Adil Rashid|BW|England|200|SP2|1
-Allah Ghazanfar|BW|Afghanistan|75|SP2|1
-Akeal Hosein|BW|West Indies|150|SP2|1
-Gudakesh Motie|BW|West Indies|75|SP2|0
-Ish Sodhi|BW|New Zealand|75|SP2|1
-Piyush Chawla|BW|India|50|SP2|1
-Rishad Hossain|BW|Bangladesh|75|SP2|0
-Donovan Ferreira|WK|South Africa|75|ACC|1
-Shai Hope|WK|West Indies|125|ACC|1
-Kusal Mendis|WK|Sri Lanka|75|ACC|0
-Alex Carey|WK|Australia|100|ACC|1
-Sam Billings|WK|England|150|ACC|1
-Tim Seifert|WK|New Zealand|125|ACC|1
-Matthew Breetzke|BA|South Africa|75|ACC|1
-Kwena Maphaka|BW|South Africa|75|ACC|1
-Jhye Richardson|BW|Australia|150|ACC|1
-Riley Meredith|BW|Australia|150|ACC|1
-Sean Abbott|AR|Australia|200|ACC|1
-Kyle Mayers|AR|West Indies|150|ACC|1
-Charith Asalanka|BA|Sri Lanka|75|ACC|0
-Will O'Rourke|BW|New Zealand|150|ACC|0
-Kyle Jamieson|BW|New Zealand|150|ACC|1
-Josh Little|BW|Ireland|75|ACC|1
-Blessing Muzarabani|BW|Zimbabwe|75|ACC|1
-Tanush Kotian|AR|India|30|ACC|1
-Shams Mulani|AR|India|30|ACC|1
-Anukul Roy|AR|India|30|ACC|1
-Matthew Short|AR|Australia|75|ACC|1
-Cooper Connolly|AR|Australia|75|ACC|0
-Rassie van der Dussen|BA|South Africa|200|ACC|1
-`.trim();
-
-const RAW_PSL_PLAYERS = `
-Shaheen Shah Afridi|BW|Pakistan|100|PLAT|1
-Babar Azam|BA|Pakistan|100|PLAT|1
-Mohammad Rizwan|WK|Pakistan|100|PLAT|1
-Shadab Khan|AR|Pakistan|100|PLAT|1
-Fakhar Zaman|BA|Pakistan|100|PLAT|1
-Naseem Shah|BW|Pakistan|100|PLAT|1
-Haris Rauf|BW|Pakistan|100|PLAT|1
-Saim Ayub|BA|Pakistan|100|PLAT|1
-Iftikhar Ahmed|AR|Pakistan|80|PLAT|1
-Shan Masood|BA|Pakistan|80|PLAT|1
-Mohammad Amir|BW|Pakistan|100|PLAT|1
-Imad Wasim|AR|Pakistan|100|PLAT|1
-Saud Shakeel|BA|Pakistan|80|PLAT|1
-Usama Mir|BW|Pakistan|80|PLAT|1
-Hasan Ali|BW|Pakistan|80|PLAT|1
-Salman Ali Agha|AR|Pakistan|80|PLAT|1
-Abrar Ahmed|BW|Pakistan|80|PLAT|1
-David Warner|BA|Australia|100|PLAT|1
-Kane Williamson|BA|New Zealand|100|PLAT|1
-Daryl Mitchell|AR|New Zealand|100|PLAT|1
-Mark Chapman|BA|New Zealand|80|DIAM|1
-Finn Allen|WK|New Zealand|80|DIAM|1
-Jason Holder|AR|West Indies|80|DIAM|1
-Alzarri Joseph|BW|West Indies|80|DIAM|1
-Shai Hope|WK|West Indies|80|DIAM|1
-Akeal Hosein|BW|West Indies|80|DIAM|1
-Rassie van der Dussen|BA|South Africa|80|DIAM|1
-Rilee Rossouw|BA|South Africa|80|DIAM|1
-Corbin Bosch|AR|South Africa|70|DIAM|1
-David Willey|AR|England|80|DIAM|1
-Chris Jordan|BW|England|80|DIAM|1
-Sam Billings|WK|England|80|DIAM|1
-Tom Curran|AR|England|80|DIAM|1
-Sikandar Raza|AR|Zimbabwe|80|DIAM|1
-Kusal Mendis|WK|Sri Lanka|80|DIAM|1
-Zaman Khan|BW|Pakistan|60|DIAM|1
-Mir Hamza|BW|Pakistan|60|DIAM|1
-Azam Khan|WK|Pakistan|60|DIAM|1
-Mohammad Haris|WK|Pakistan|60|DIAM|1
-Mohammad Wasim Jr|BW|Pakistan|60|DIAM|1
-Abbas Afridi|BW|Pakistan|60|DIAM|1
-Khushdil Shah|AR|Pakistan|60|DIAM|1
-Mohammad Nawaz|AR|Pakistan|60|DIAM|1
-Abdullah Shafique|BA|Pakistan|60|DIAM|1
-Usman Khan|WK|Pakistan|60|DIAM|1
-Sahibzada Farhan|BA|Pakistan|60|DIAM|1
-Faheem Ashraf|AR|Pakistan|60|DIAM|1
-Aamer Jamal|AR|Pakistan|60|DIAM|1
-Sufiyan Muqeem|BW|Pakistan|60|DIAM|1
-Jahandad Khan|AR|Pakistan|60|DIAM|1
-Irfan Khan Niazi|BA|Pakistan|50|GOLD|1
-Tayyab Tahir|BA|Pakistan|50|GOLD|1
-Kamran Ghulam|BA|Pakistan|50|GOLD|1
-Omair Bin Yousuf|BA|Pakistan|50|GOLD|1
-Haseebullah Khan|WK|Pakistan|50|GOLD|1
-Khawaja Nafay|BA|Pakistan|40|GOLD|1
-Hassan Nawaz|BA|Pakistan|40|GOLD|1
-Haider Ali|BA|Pakistan|50|GOLD|1
-Asif Ali|BA|Pakistan|50|GOLD|1
-Shoaib Malik|AR|Pakistan|50|GOLD|1
-Sarfaraz Ahmed|WK|Pakistan|50|GOLD|1
-Mohammad Hasnain|BW|Pakistan|50|GOLD|1
-Shahnawaz Dahani|BW|Pakistan|50|GOLD|1
-Ihsanullah|BW|Pakistan|50|GOLD|1
-Akif Javed|BW|Pakistan|40|GOLD|1
-Khurram Shahzad|BW|Pakistan|50|GOLD|1
-Mohammad Ali|BW|Pakistan|50|GOLD|1
-Faisal Akram|BW|Pakistan|40|GOLD|1
-Arafat Minhas|AR|Pakistan|40|GOLD|1
-Qasim Akram|AR|Pakistan|40|GOLD|1
-Colin Munro|BA|New Zealand|60|GOLD|1
-Tim Seifert|WK|New Zealand|60|GOLD|1
-Adam Milne|BW|New Zealand|60|GOLD|1
-Kyle Jamieson|BW|New Zealand|60|GOLD|1
-Michael Bracewell|AR|New Zealand|60|GOLD|1
-Alex Hales|BA|England|60|GOLD|1
-James Vince|BA|England|60|GOLD|1
-Luke Wood|BW|England|60|GOLD|1
-Tom Kohler-Cadmore|WK|England|60|GOLD|1
-Rishad Hossain|BW|Bangladesh|50|SILV1|1
-Litton Das|WK|Bangladesh|50|SILV1|1
-Nahid Rana|BW|Bangladesh|50|SILV1|1
-Taskin Ahmed|BW|Bangladesh|50|SILV1|1
-Kyle Mayers|AR|West Indies|50|SILV1|1
-Gudakesh Motie|BW|West Indies|50|SILV1|1
-Kusal Perera|WK|Sri Lanka|50|SILV1|1
-Dasun Shanaka|AR|Sri Lanka|50|SILV1|1
-George Linde|AR|South Africa|50|SILV1|1
-Tabraiz Shamsi|BW|South Africa|50|SILV1|1
-Sean Abbott|AR|Australia|50|SILV1|1
-Ben Dwarshuis|BW|Australia|50|SILV1|1
-Usman Tariq|BW|Pakistan|30|SILV2|1
-Arshad Iqbal|BW|Pakistan|30|SILV2|1
-Salman Irshad|BW|Pakistan|30|SILV2|1
-Rumman Raees|BW|Pakistan|30|SILV2|1
-Zahid Mahmood|BW|Pakistan|30|SILV2|1
-Usman Qadir|BW|Pakistan|30|SILV2|1
-Asif Afridi|BW|Pakistan|30|SILV2|1
-Danish Aziz|AR|Pakistan|30|SILV2|1
-Amad Butt|AR|Pakistan|30|SILV2|1
-Yasir Khan|BA|Pakistan|30|SILV2|1
-Ubaid Shah|BW|Pakistan|20|EMER1|1
-Ali Raza|BW|Pakistan|20|EMER1|1
-Saad Baig|WK|Pakistan|20|EMER1|1
-Hunain Shah|BW|Pakistan|20|EMER1|1
-Shahzaib Khan|BA|Pakistan|20|EMER1|1
-Maaz Sadaqat|AR|Pakistan|20|EMER1|1
-Mohammad Naeem|BA|Pakistan|20|EMER2|1
-Mohammad Zeeshan|BW|Pakistan|20|EMER2|1
-Nafay Khan|BA|Pakistan|20|EMER2|0
-Azan Awais|BA|Pakistan|20|EMER2|0
-Shamoon Tariq|BA|Pakistan|20|EMER2|0
-Ahmed Daniyal|BW|Pakistan|20|EMER2|1
-Joshua Little|BW|Ireland|30|ACC|1
-Paul Stirling|BA|Ireland|30|ACC|1
-Blessing Muzarabani|BW|Zimbabwe|30|ACC|1
-Bas de Leede|AR|Netherlands|30|ACC|0
-Brandon McMullen|AR|Scotland|25|ACC|0
-Andries Gous|WK|USA|30|ACC|0
-Ali Khan|BW|USA|30|ACC|1
-David Wiese|AR|Namibia|40|ACC|1
-Sandeep Lamichhane|BW|Nepal|30|ACC|1
-`.trim();
-
-const computeInternalAiCap = (baseLakhs, setCode, league) => {
-  const multBySet =
-    league === 'PSL'
-      ? { PLAT: 6.4, DIAM: 5.1, GOLD: 4.4, SILV1: 3.8, SILV2: 3.5, EMER1: 3.5, EMER2: 3.3, ACC: 3.2 }
-      : { M1: 9.5, M2: 8.2, BA1: 6.2, AL1: 6.5, WK1: 5.8, FA1: 6.0, SP1: 6.0, UBA1: 11.0, UBA2: 8.5, UAL1: 10.5, UAL2: 8.5, UWK1: 10.0, UFA1: 10.5, UFA2: 8.5, USP1: 9.5, BA2: 3.5, AL2: 3.5, FA2: 3.5, SP2: 3.2, ACC: 2.8 };
-  return Math.round(baseLakhs * (multBySet[setCode] || 3.0));
+const PSL_2027_RETENTIONS = {
+  HYD: { purse: 4200, players: ['Mitchell Marsh|AUS|AR'] },
+  ISU: { purse: 3750, players: ['Matt Henry|NZ|BOWL', 'Jonny Bairstow|ENG|WK', 'Mark Chapman|NZ|BAT'] },
+  KK: { purse: 3450, players: ['Adil Rashid|ENG|BOWL', 'Pathum Nissanka|SL|BAT', 'Liam Livingstone|ENG|AR', 'Hasan Ali|PAK|BOWL'] },
+  LQ: { purse: 3750, players: ['Kamindu Mendis|SL|AR', 'Sikandar Raza|ZIM|AR', 'Daryl Mitchell|NZ|AR'] },
+  MS: { purse: 3350, players: ['Lance Morris|AUS|BOWL', 'Jake Fraser-McGurk|AUS|BAT', 'Ashton Turner|AUS|BAT', 'Arafat Minhas|PAK|AR', 'Sahibzada Farhan|PAK|BAT'] },
+  PZ: { purse: 3750, players: ['Aaron Hardie|AUS|AR', 'Kusal Mendis|SL|WK', 'Michael Bracewell|NZ|AR'] },
+  QG: { purse: 3750, players: ['Lockie Ferguson|NZ|BOWL', 'Wanindu Hasaranga|SL|AR', 'Will Sutherland|AUS|AR'] },
+  RWP: { purse: 3650, players: ['Matthew Short|AUS|AR', 'Riley Meredith|AUS|BOWL', 'David Warner|AUS|BAT'] }
 };
 
-const parsePlayers = (raw, league) => {
-  const homeCountry = LEAGUE_RULES[league].homeCountry;
-  const prefix = league.toLowerCase();
-  return raw
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, idx) => {
-      const [name, roleCode, country, baseStr, setCode, playedStr] = line.split('|');
-      const baseLakhs = Number(baseStr) || LEAGUE_RULES[league].minBaseLakhs;
-      const isUncappedSet = setCode.startsWith('U') || setCode.startsWith('EMER');
-      return {
-        id: `${prefix}_${idx + 1}`,
-        name,
-        roleCode,
-        role: ROLE_MAP[roleCode] || 'Batsman',
-        country,
-        isOverseas: country !== homeCountry,
-        baseLakhs,
+// ============================================================================
+// COMPACT REAL PLAYER DATABASE (360+ IPL & 220+ PSL — ZERO FAKE NAMES)
+// Format: "Name|Country|Role|BaseLakhs"
+// ============================================================================
+const IPL_RAW_SETS = [
+  ['M1', 'Marquee Set 1', [
+    'Virat Kohli|IND|BAT|200', 'Jasprit Bumrah|IND|BOWL|200', 'Rohit Sharma|IND|BAT|200', 'Rishabh Pant|IND|WK|200',
+    'Shreyas Iyer|IND|BAT|200', 'Hardik Pandya|IND|AR|200', 'Suryakumar Yadav|IND|BAT|200', 'Jos Buttler|ENG|WK|200',
+    'Pat Cummins|AUS|BOWL|200', 'Kagiso Rabada|SA|BOWL|200', 'Mitchell Starc|AUS|BOWL|200', 'Rashid Khan|AFG|BOWL|200'
+  ]],
+  ['M2', 'Marquee Set 2', [
+    'KL Rahul|IND|WK|200', 'Shubman Gill|IND|BAT|200', 'Yashasvi Jaiswal|IND|BAT|200', 'Heinrich Klaasen|SA|WK|200',
+    'Nicholas Pooran|WI|WK|200', 'Sanju Samson|IND|WK|200', 'Arshdeep Singh|IND|BOWL|200', 'Mohammed Shami|IND|BOWL|200',
+    'Trent Boult|NZ|BOWL|200', 'Travis Head|AUS|BAT|200', 'Sunil Narine|WI|AR|200', 'Andre Russell|WI|AR|200'
+  ]],
+  ['BA1', 'Capped Batters 1', [
+    'Ruturaj Gaikwad|IND|BAT|200', 'Rinku Singh|IND|BAT|200', 'Tilak Varma|IND|BAT|200', 'Sai Sudharsan|IND|BAT|200',
+    'Rajat Patidar|IND|BAT|200', 'David Miller|SA|BAT|150', 'Aiden Markram|SA|BAT|200', 'Tristan Stubbs|SA|BAT|150',
+    'Tim David|AUS|BAT|200', 'Shimron Hetmyer|WI|BAT|150', 'Rovman Powell|WI|BAT|150', 'Harry Brook|ENG|BAT|200',
+    'Devon Conway|NZ|BAT|200', 'Kane Williamson|NZ|BAT|200', 'Dewald Brevis|SA|BAT|100', 'Sherfane Rutherford|WI|BAT|150'
+  ]],
+  ['BA2', 'Capped Batters 2', [
+    'Devdutt Padikkal|IND|BAT|150', 'Rahul Tripathi|IND|BAT|100', 'Nitish Rana|IND|BAT|150', 'Mayank Agarwal|IND|BAT|100',
+    'Prithvi Shaw|IND|BAT|75', 'Sarfaraz Khan|IND|BAT|75', 'Manish Pandey|IND|BAT|75', 'Ajinkya Rahane|IND|BAT|150',
+    'Faf du Plessis|SA|BAT|200', 'Jake Fraser-McGurk|AUS|BAT|200', 'Steve Smith|AUS|BAT|200', 'David Warner|AUS|BAT|200',
+    'Pathum Nissanka|SL|BAT|100', 'Rassie van der Dussen|SA|BAT|100', 'Reeza Hendricks|SA|BAT|100', 'Ben Duckett|ENG|BAT|150'
+  ]],
+  ['AL1', 'Capped All-Rounders 1', [
+    'Ravindra Jadeja|IND|AR|200', 'Axar Patel|IND|AR|200', 'Shivam Dube|IND|AR|200', 'Abhishek Sharma|IND|AR|200',
+    'Nitish Kumar Reddy|IND|AR|150', 'Venkatesh Iyer|IND|AR|200', 'Cameron Green|AUS|AR|200', 'Mitchell Marsh|AUS|AR|200',
+    'Marcus Stoinis|AUS|AR|200', 'Glenn Maxwell|AUS|AR|200', 'Liam Livingstone|ENG|AR|200', 'Sam Curran|ENG|AR|200',
+    'Ben Stokes|ENG|AR|200', 'Marco Jansen|SA|AR|150', 'Will Jacks|ENG|AR|200', 'Rachin Ravindra|NZ|AR|150'
+  ]],
+  ['AL2', 'Capped All-Rounders 2', [
+    'Washington Sundar|IND|AR|200', 'Krunal Pandya|IND|AR|200', 'Riyan Parag|IND|AR|150', 'Shardul Thakur|IND|AR|200',
+    'Deepak Hooda|IND|AR|75', 'Vijay Shankar|IND|AR|75', 'Shahbaz Ahmed|IND|AR|100', 'Mitchell Santner|NZ|AR|200',
+    'Glenn Phillips|NZ|AR|200', 'Daryl Mitchell|NZ|AR|200', 'Michael Bracewell|NZ|AR|150', 'Azmatullah Omarzai|AFG|AR|150',
+    'Romario Shepherd|WI|AR|150', 'Jason Holder|WI|AR|200', 'Jamie Overton|ENG|AR|150', 'Wanindu Hasaranga|SL|AR|200',
+    'Sikandar Raza|ZIM|AR|125', 'Dasun Shanaka|SL|AR|75', 'Corbin Bosch|SA|AR|75', 'Cooper Connolly|AUS|AR|75',
+    'Aaron Hardie|AUS|AR|125', 'Matthew Short|AUS|AR|100', 'Dan Lawrence|ENG|AR|100', 'Tom Curran|ENG|AR|100',
+    'Paul Walter|ENG|AR|75', 'Jack Edwards|AUS|AR|75', 'James Coles|ENG|AR|75', 'Nathan Smith|NZ|AR|75'
+  ]],
+  ['WK1', 'Capped Wicketkeepers', [
+    'Ishan Kishan|IND|WK|200', 'Phil Salt|ENG|WK|200', 'Quinton de Kock|SA|WK|200', 'Dhruv Jurel|IND|WK|150',
+    'Jitesh Sharma|IND|WK|100', 'Josh Inglis|AUS|WK|200', 'Ryan Rickelton|SA|WK|100', 'Jonny Bairstow|ENG|WK|200',
+    'Shai Hope|WI|WK|125', 'Finn Allen|NZ|WK|150', 'Tim Seifert|NZ|WK|125', 'Tom Banton|ENG|WK|150',
+    'Jordan Cox|ENG|WK|125', 'Donovan Ferreira|SA|WK|75', 'Lhuan-dre Pretorius|SA|WK|75', 'Rahmanullah Gurbaz|AFG|WK|200',
+    'Kusal Mendis|SL|WK|75', 'KS Bharat|IND|WK|75', 'Alex Carey|AUS|WK|100', 'Sam Billings|ENG|WK|150'
+  ]],
+  ['FA1', 'Capped Fast Bowlers 1', [
+    'Josh Hazlewood|AUS|BOWL|200', 'Jofra Archer|ENG|BOWL|200', 'Mohammed Siraj|IND|BOWL|200', 'Bhuvneshwar Kumar|IND|BOWL|200',
+    'Prasidh Krishna|IND|BOWL|200', 'T. Natarajan|IND|BOWL|200', 'Deepak Chahar|IND|BOWL|200', 'Harshal Patel|IND|BOWL|200',
+    'Avesh Khan|IND|BOWL|200', 'Khaleel Ahmed|IND|BOWL|200', 'Mukesh Kumar|IND|BOWL|200', 'Akash Deep|IND|BOWL|150',
+    'Matheesha Pathirana|SL|BOWL|200', 'Anrich Nortje|SA|BOWL|200', 'Lockie Ferguson|NZ|BOWL|200', 'Gerald Coetzee|SA|BOWL|150'
+  ]],
+  ['FA2', 'Capped Fast Bowlers 2', [
+    'Harshit Rana|IND|BOWL|150', 'Mayank Yadav|IND|BOWL|150', 'Sandeep Sharma|IND|BOWL|100', 'Tushar Deshpande|IND|BOWL|100',
+    'Jaydev Unadkat|IND|BOWL|100', 'Umesh Yadav|IND|BOWL|150', 'Ishant Sharma|IND|BOWL|75', 'Navdeep Saini|IND|BOWL|75',
+    'Chetan Sakariya|IND|BOWL|75', 'Shivam Mavi|IND|BOWL|75', 'Nathan Ellis|AUS|BOWL|125', 'Spencer Johnson|AUS|BOWL|200',
+    'Xavier Bartlett|AUS|BOWL|75', 'Ben Dwarshuis|AUS|BOWL|75', 'Lungi Ngidi|SA|BOWL|100', 'Nandre Burger|SA|BOWL|125',
+    'Kyle Jamieson|NZ|BOWL|200', 'Jacob Duffy|NZ|BOWL|75', 'Matt Henry|NZ|BOWL|200', 'Brydon Carse|ENG|BOWL|100',
+    'Luke Wood|ENG|BOWL|75', 'Richard Gleeson|ENG|BOWL|75', 'Sonny Baker|ENG|BOWL|75', 'Nuwan Thushara|SL|BOWL|75',
+    'Dushmantha Chameera|SL|BOWL|75', 'Eshan Malinga|SL|BOWL|75', 'Naveen-ul-Haq|AFG|BOWL|200', 'Fazalhaq Farooqi|AFG|BOWL|200',
+    'Alzarri Joseph|WI|BOWL|200', 'Shamar Joseph|WI|BOWL|75', 'Mustafizur Rahman|BAN|BOWL|200', 'Nahid Rana|BAN|BOWL|75',
+    'Mahli Beardman|AUS|BOWL|75', 'Taskin Ahmed|BAN|BOWL|100', 'Dilshan Madushanka|SL|BOWL|75', 'Reece Topley|ENG|BOWL|75'
+  ]],
+  ['SP1', 'Capped Spinners', [
+    'Kuldeep Yadav|IND|BOWL|200', 'Yuzvendra Chahal|IND|BOWL|200', 'Varun Chakaravarthy|IND|BOWL|200', 'Ravi Bishnoi|IND|BOWL|200',
+    'Noor Ahmad|AFG|BOWL|200', 'Maheesh Theekshana|SL|BOWL|200', 'Adam Zampa|AUS|BOWL|200', 'Adil Rashid|ENG|BOWL|200',
+    'Mujeeb Ur Rahman|AFG|BOWL|200', 'Keshav Maharaj|SA|BOWL|75', 'Tabraiz Shamsi|SA|BOWL|100', 'Akeal Hosein|WI|BOWL|150',
+    'Rahul Chahar|IND|BOWL|100', 'Sai Kishore|IND|BOWL|75', 'Mayank Markande|IND|BOWL|75', 'Jayant Yadav|IND|BOWL|75',
+    'Shreyas Gopal|IND|BOWL|75', 'Piyush Chawla|IND|BOWL|75', 'Amit Mishra|IND|BOWL|75', 'Allah Ghazanfar|AFG|BOWL|75'
+  ]],
+  ['UBA1', 'Uncapped Batters 1 (SMAT/Ranji)', [
+    'Shashank Singh|IND|BAT|50', 'Ashutosh Sharma|IND|BAT|50', 'Nehal Wadhera|IND|BAT|50', 'Angkrish Raghuvanshi|IND|BAT|50',
+    'Priyansh Arya|IND|BAT|30', 'Ayush Badoni|IND|BAT|50', 'Sameer Rizvi|IND|BAT|30', 'Shahrukh Khan|IND|BAT|50',
+    'Vaibhav Sooryavanshi|IND|BAT|30', 'Ayush Mhatre|IND|BAT|30', 'Aniket Verma|IND|BAT|30', 'Smaran Ravichandran|IND|BAT|30',
+    'Shubham Dubey|IND|BAT|30', 'Abhinav Manohar|IND|BAT|30', 'Atharva Taide|IND|BAT|30', 'Anmolpreet Singh|IND|BAT|30'
+  ]],
+  ['UBA2', 'Uncapped Batters 2 (Ranji Stars)', [
+    'Yash Dhull|IND|BAT|30', 'Uday Saharan|IND|BAT|30', 'Harnoor Singh|IND|BAT|30', 'Yash Rathod|IND|BAT|30',
+    'Pukhraj Mann|IND|BAT|30', 'Sahil Parakh|IND|BAT|30', 'Aman Rao|IND|BAT|30', 'Sarthak Ranjan|IND|BAT|30',
+    'Akshat Raghuwanshi|IND|BAT|30', 'Ashwin Hebbar|IND|BAT|30', 'Nikhil Chaudhary|IND|BAT|30', 'Swastik Chikara|IND|BAT|30',
+    'Andre Siddarth|IND|BAT|30', 'Shaik Rasheed|IND|BAT|30', 'Sachin Baby|IND|BAT|30', 'Himmat Singh|IND|BAT|30'
+  ]],
+  ['UBA3', 'Uncapped Batters 3 (State T20)', [
+    'Rohan Kunnummal|IND|BAT|30', 'Ricky Bhui|IND|BAT|30', 'Baba Indrajith|IND|BAT|30', 'Pradosh Ranjan Paul|IND|BAT|30',
+    'Samarth Vyas|IND|BAT|30', 'Shashwat Rawat|IND|BAT|30', 'Siddharth Joon|IND|BAT|30', 'Bailapudi Yeswanth|IND|BAT|30',
+    'Sukhdeep Singh Bajwa|IND|BAT|30', 'Badal Rawat|IND|BAT|30', 'Tanmay Agarwal|IND|BAT|30', 'Abhimanyu Easwaran|IND|BAT|30',
+    'Priyank Panchal|IND|BAT|30', 'Rohan Kadam|IND|BAT|30', 'Ankit Bawne|IND|BAT|30', 'Mandeep Singh|IND|BAT|30'
+  ]],
+  ['UBA4', 'Uncapped Batters 4 (Domestic)', [
+    'Kunal Chandela|IND|BAT|30', 'Vivrant Sharma|IND|BAT|30', 'Sanvir Singh|IND|BAT|30', 'Pyla Avinash|IND|BAT|30',
+    'C. Andre Siddarth|IND|BAT|30', 'Arjun Azad|IND|BAT|30', 'Shubham Khajuria|IND|BAT|30', 'Subhranshu Senapati|IND|BAT|30',
+    'Virat Singh|IND|BAT|30', 'Himanshu Rana|IND|BAT|30', 'Bhanu Pania|IND|BAT|30', 'Aarya Desai|IND|BAT|30'
+  ]],
+  ['UAL1', 'Uncapped All-Rounders 1 (SMAT)', [
+    'Rahul Tewatia|IND|AR|50', 'Naman Dhir|IND|AR|50', 'Ramandeep Singh|IND|AR|50', 'Abdul Samad|IND|AR|50',
+    'Anshul Kamboj|IND|AR|30', 'Suryansh Shedge|IND|AR|30', 'Vipraj Nigam|IND|AR|30', 'Musheer Khan|IND|AR|30',
+    'Nishant Sindhu|IND|AR|30', 'Arshad Khan|IND|AR|30', 'Harsh Dubey|IND|AR|30', 'Raj Bawa|IND|AR|30',
+    'Anukul Roy|IND|AR|30', 'Arshin Kulkarni|IND|AR|30', 'Arjun Tendulkar|IND|AR|30', 'Swapnil Singh|IND|AR|30'
+  ]],
+  ['UAL2', 'Uncapped All-Rounders 2 (Ranji)', [
+    'Mahipal Lomror|IND|AR|50', 'Lalit Yadav|IND|AR|30', 'Harpreet Singh Bhatia|IND|AR|30', 'Prerak Mankad|IND|AR|30',
+    'Shams Mulani|IND|AR|30', 'Tanush Kotian|IND|AR|30', 'Atit Sheth|IND|AR|30', 'Ninad Rathva|IND|AR|30',
+    'Aman Khan|IND|AR|30', 'Sairaj Patil|IND|AR|30', 'Manvanth Kumar|IND|AR|30', 'Madhav Tiwari|IND|AR|30',
+    'Tripurana Vijay|IND|AR|30', 'Ramakrishna Ghosh|IND|AR|30', 'Shivang Kumar|IND|AR|30', 'Kanishk Chouhan|IND|AR|30'
+  ]],
+  ['UAL3', 'Uncapped All-Rounders 3 (State T20)', [
+    'Samant Jakhar|IND|AR|30', 'Vikalp Tiwari|IND|AR|30', 'Prashant Veer|IND|AR|30', 'Rohan Rana|IND|AR|30',
+    'Krish Bhagat|IND|AR|30', 'Jalaj Saxena|IND|AR|30', 'Utkarsh Singh|IND|AR|30', 'Shivalik Sharma|IND|AR|30',
+    'Sumit Kumar|IND|AR|30', 'Mayank Dagar|IND|AR|30', 'Darshan Nalkande|IND|AR|30', 'Sonu Yadav|IND|AR|30',
+    'Suyash Prabhudessai|IND|AR|30', 'Manoj Bhandage|IND|AR|30', 'K. Bhagath Varma|IND|AR|30', 'Shubhang Hegde|IND|AR|30'
+  ]],
+  ['UAL4', 'Uncapped All-Rounders 4 (Domestic)', [
+    'Yuvraj Chaudhary|IND|AR|30', 'Ajay Mandal|IND|AR|30', 'Abid Mushtaq|IND|AR|30', 'Pardeep Sahu|IND|AR|30',
+    'Ripal Patel|IND|AR|30', 'Hrithik Shokeen|IND|AR|30', 'Sanjay Yadav|IND|AR|30', 'M. Mohammed|IND|AR|30',
+    'Dhananjay Lakshan|SL|AR|30', 'Rajvardhan Hangargekar|IND|AR|30', 'Saurabh Kumar|IND|AR|30', 'Pulkit Narang|IND|AR|30'
+  ]],
+  ['UWK1', 'Uncapped Wicketkeepers 1', [
+    'Prabhsimran Singh|IND|WK|50', 'Abishek Porel|IND|WK|50', 'Urvil Patel|IND|WK|30', 'Kumar Kushagra|IND|WK|30',
+    'Robin Minz|IND|WK|30', 'Vishnu Vinod|IND|WK|30', 'Anuj Rawat|IND|WK|30', 'Narayan Jagadeesan|IND|WK|30',
+    'Kartik Sharma|IND|WK|30', 'Mukul Choudhary|IND|WK|30', 'Salil Arora|IND|WK|30', 'Tejasvi Dahiya|IND|WK|30'
+  ]],
+  ['UWK2', 'Uncapped Wicketkeepers 2', [
+    'Aryan Juyal|IND|WK|30', 'Luvnith Sisodia|IND|WK|30', 'Upendra Yadav|IND|WK|30', 'Ricky Bhui WK|IND|WK|30',
+    'Harvik Desai|IND|WK|30', 'Sheldon Jackson|IND|WK|30', 'B.R. Sharath|IND|WK|30', 'Avanish Rao Aravelly|IND|WK|30',
+    'Kunal Rathore|IND|WK|30', 'Ravi Singh|IND|WK|30', 'Tushar Raheja|IND|WK|30', 'Vansh Bedi|IND|WK|30'
+  ]],
+  ['UFA1', 'Uncapped Fast Bowlers 1 (SMAT)', [
+    'Yash Dayal|IND|BOWL|50', 'Vaibhav Arora|IND|BOWL|50', 'Rasikh Dar|IND|BOWL|50', 'Mohsin Khan|IND|BOWL|50',
+    'Vijaykumar Vyshak|IND|BOWL|30', 'Yash Thakur|IND|BOWL|30', 'Akash Madhwal|IND|BOWL|30', 'Mukesh Choudhary|IND|BOWL|30',
+    'Simarjeet Singh|IND|BOWL|30', 'Kartik Tyagi|IND|BOWL|30', 'Kuldeep Sen|IND|BOWL|30', 'Umran Malik|IND|BOWL|75',
+    'Akash Singh|IND|BOWL|30', 'Ashwani Kumar|IND|BOWL|30', 'Gurjapneet Singh|IND|BOWL|30', 'Gurnoor Brar|IND|BOWL|30'
+  ]],
+  ['UFA2', 'Uncapped Fast Bowlers 2 (Ranji)', [
+    'Auqib Nabi|IND|BOWL|30', 'Prince Yadav|IND|BOWL|30', 'Sushant Mishra|IND|BOWL|30', 'Sakib Hussain|IND|BOWL|30',
+    'Ashok Sharma|IND|BOWL|30', 'Saurabh Dubey|IND|BOWL|30', 'Brijesh Sharma|IND|BOWL|30', 'Abhinandan Singh|IND|BOWL|30',
+    'Praful Hinge|IND|BOWL|30', 'Yudhvir Singh|IND|BOWL|30', 'Raj Limbani|IND|BOWL|30', 'Abhilash Shetty|IND|BOWL|30',
+    'Onkar Tarmale|IND|BOWL|30', 'Kartik Chadha|IND|BOWL|30', 'Vidwath Kaverappa|IND|BOWL|30', 'Vasuki Koushik|IND|BOWL|30'
+  ]],
+  ['UFA3', 'Uncapped Fast Bowlers 3 (State T20)', [
+    'KM Asif|IND|BOWL|30', 'Basil Thampi|IND|BOWL|30', 'Sandeep Warrier|IND|BOWL|30', 'Kamlesh Nagarkoti|IND|BOWL|30',
+    'Ishan Porel|IND|BOWL|30', 'Lukman Meriwala|IND|BOWL|30', 'Prashant Chopra|IND|BOWL|30', 'Rajan Kumar|IND|BOWL|30',
+    'Naman Tiwari|IND|BOWL|30', 'Money Grewal|IND|BOWL|30', 'Arzan Nagwaswalla|IND|BOWL|30', 'Chintan Gaja|IND|BOWL|30',
+    'Avesh Khan Jr|IND|BOWL|30', 'Kuldip Yadav|IND|BOWL|30', 'Aniket Choudhary|IND|BOWL|30', 'Deepak Punia|IND|BOWL|30'
+  ]],
+  ['UFA4', 'Uncapped Fast Bowlers 4 (Domestic)', [
+    'K. Nagarkoti|IND|BOWL|30', 'Tushar Deshpande Jr|IND|BOWL|30', 'Mohit Avasthi|IND|BOWL|30', 'Royston Dias|IND|BOWL|30',
+    'Harshal Kate|IND|BOWL|30', 'Gourav Yadav|IND|BOWL|30', 'Surya Kumar|IND|BOWL|30', 'M. Prasidh|IND|BOWL|30',
+    'Akash Vashisht|IND|BOWL|30', 'V.P. Solanki|IND|BOWL|30', 'D. Jadeja|IND|BOWL|30', 'K.M. Vignesh|IND|BOWL|30'
+  ]],
+  ['USP1', 'Uncapped Spinners 1 (SMAT)', [
+    'Suyash Sharma|IND|BOWL|50', 'Harpreet Brar|IND|BOWL|50', 'Digvesh Rathi|IND|BOWL|30', 'Manav Suthar|IND|BOWL|30',
+    'M. Siddharth|IND|BOWL|30', 'Zeeshan Ansari|IND|BOWL|30', 'Prashant Solanki|IND|BOWL|30', 'Vicky Ostwal|IND|BOWL|30',
+    'Raghu Sharma|IND|BOWL|30', 'Yash Raj Punja|IND|BOWL|30', 'Krains Fuletra|IND|BOWL|30', 'Karn Sharma|IND|BOWL|50'
+  ]],
+  ['USP2', 'Uncapped Spinners 2 (Ranji)', [
+    'Kumar Kartikeya|IND|BOWL|30', 'Murugan Ashwin|IND|BOWL|30', 'R. Sai Kishore Jr|IND|BOWL|30', 'Himanshu Sharma|IND|BOWL|30',
+    'Pravin Dubey|IND|BOWL|30', 'Yuvraj Singh Dodiya|IND|BOWL|30', 'Dharmendrasinh Jadeja|IND|BOWL|30', 'Siddharth Desai|IND|BOWL|30',
+    'Shivam Sharma|IND|BOWL|30', 'R. Sanjay Yadav|IND|BOWL|30', 'S. Ajith Ram|IND|BOWL|30', 'M. Silambarasan|IND|BOWL|30'
+  ]],
+  ['USP3', 'Uncapped Spinners 3 (Domestic)', [
+    'Shreyas Chavan|IND|BOWL|30', 'Vignesh Puthur|IND|BOWL|30', 'R. Sonu Yadav|IND|BOWL|30', 'Ankit Sharma|IND|BOWL|30',
+    'Karanveer Singh|IND|BOWL|30', 'Pardeep Sangwan|IND|BOWL|30', 'Rohan Raje|IND|BOWL|30', 'K.C. Cariappa|IND|BOWL|30'
+  ]]
+];
+
+const PSL_RAW_SETS = [
+  ['PLAT1', 'Platinum Marquee (PKR 4.20 Cr)', [
+    'Babar Azam|PAK|BAT|420', 'Shaheen Shah Afridi|PAK|BOWL|420', 'Mohammad Rizwan|PAK|WK|420', 'Shadab Khan|PAK|AR|420',
+    'Fakhar Zaman|PAK|BAT|420', 'Haris Rauf|PAK|BOWL|420', 'Naseem Shah|PAK|BOWL|420', 'Saim Ayub|PAK|BAT|420',
+    'Mitchell Marsh|AUS|AR|420', 'David Warner|AUS|BAT|420', 'Liam Livingstone|ENG|AR|420', 'Jonny Bairstow|ENG|WK|420',
+    'Adil Rashid|ENG|BOWL|420', 'Lockie Ferguson|NZ|BOWL|420', 'Wanindu Hasaranga|SL|AR|420', 'Daryl Mitchell|NZ|AR|420'
+  ]],
+  ['PLAT2', 'Platinum Stars (PKR 4.20 Cr)', [
+    'Matt Henry|NZ|BOWL|420', 'Sikandar Raza|ZIM|AR|420', 'Jake Fraser-McGurk|AUS|BAT|420', 'Pathum Nissanka|SL|BAT|420',
+    'Kusal Mendis|SL|WK|420', 'Kamindu Mendis|SL|AR|420', 'Matthew Short|AUS|AR|420', 'Michael Bracewell|NZ|AR|420',
+    'Mark Chapman|NZ|BAT|420', 'Aaron Hardie|AUS|AR|420', 'Riley Meredith|AUS|BOWL|420', 'Adam Zampa|AUS|BOWL|420',
+    'Mustafizur Rahman|BAN|BOWL|420', 'Kieron Pollard|WI|AR|420', 'Moeen Ali|ENG|AR|420', 'Jason Roy|ENG|BAT|420'
+  ]],
+  ['DIA1', 'Diamond Batters & WKs (PKR 2.20 Cr)', [
+    'Salman Ali Agha|PAK|AR|220', 'Saud Shakeel|PAK|BAT|220', 'Shan Masood|PAK|BAT|220', 'Mohammad Haris|PAK|WK|220',
+    'Usman Khan|PAK|WK|220', 'Azam Khan|PAK|WK|220', 'Sahibzada Farhan|PAK|BAT|220', 'Iftikhar Ahmed|PAK|AR|220',
+    'Rilee Rossouw|SA|BAT|220', 'James Vince|ENG|BAT|220', 'Ashton Turner|AUS|BAT|220', 'Alex Hales|ENG|BAT|220',
+    'Colin Munro|NZ|BAT|220', 'Rassie van der Dussen|SA|BAT|220', 'Dinesh Chandimal|SL|WK|220', 'Niroshan Dickwella|SL|WK|220',
+    'Shai Hope|WI|WK|220', 'Sam Billings|ENG|WK|220', 'Tim Seifert|NZ|WK|220', 'Muhammad Waseem|UAE|BAT|220'
+  ]],
+  ['DIA2', 'Diamond All-Rounders & Bowlers (PKR 2.20 Cr)', [
+    'Imad Wasim|PAK|AR|220', 'Faheem Ashraf|PAK|AR|220', 'Mohammad Amir|PAK|BOWL|220', 'Hasan Ali|PAK|BOWL|220',
+    'Abrar Ahmed|PAK|BOWL|220', 'Usama Mir|PAK|BOWL|220', 'Mohammad Wasim Jnr|PAK|BOWL|220', 'Abbas Afridi|PAK|BOWL|220',
+    'Zaman Khan|PAK|BOWL|220', 'Lance Morris|AUS|BOWL|220', 'Will Sutherland|AUS|AR|220', 'Maheesh Theekshana|SL|BOWL|220',
+    'Chris Jordan|ENG|BOWL|220', 'David Willey|ENG|AR|220', 'Tom Kohler-Cadmore|ENG|BAT|220', 'Jason Holder|WI|AR|220',
+    'Alzarri Joseph|WI|BOWL|220', 'Akeal Hosein|WI|BOWL|220', 'Kyle Mayers|WI|AR|220', 'David Wiese|NAM|AR|220'
+  ]],
+  ['GOLD1', 'Gold Pakistan Core (PKR 1.10 Cr)', [
+    'Khushdil Shah|PAK|AR|110', 'Mohammad Nawaz|PAK|AR|110', 'Aamer Jamal|PAK|AR|110', 'Ihsanullah|PAK|BOWL|110',
+    'Mir Hamza|PAK|BOWL|110', 'Mohammad Hasnain|PAK|BOWL|110', 'Shahnawaz Dahani|PAK|BOWL|110', 'Khurram Shahzad|PAK|BOWL|110',
+    'Haseebullah Khan|PAK|WK|110', 'Irfan Khan Niazi|PAK|BAT|110', 'Sufiyan Muqeem|PAK|BOWL|110', 'Mehran Mumtaz|PAK|BOWL|110',
+    'Jahandad Khan|PAK|AR|110', 'Arafat Minhas|PAK|AR|110', 'Abdullah Shafique|PAK|BAT|110', 'Haider Ali|PAK|BAT|110',
+    'Asif Ali|PAK|BAT|110', 'Sarfaraz Ahmed|PAK|WK|110', 'Imam-ul-Haq|PAK|BAT|110', 'Kamran Ghulam|PAK|BAT|110'
+  ]],
+  ['GOLD2', 'Gold Overseas & Domestic (PKR 1.10 Cr)', [
+    'Aneurin Donald|ENG|WK|110', 'Dian Forrester|SA|AR|110', 'Luke Wood|ENG|BOWL|110', 'Tymal Mills|ENG|BOWL|110',
+    'Richard Gleeson|ENG|BOWL|110', 'George Linde|SA|AR|110', 'Tabraiz Shamsi|SA|BOWL|110', 'Obed McCoy|WI|BOWL|110',
+    'Fabian Allen|WI|AR|110', 'Odean Smith|WI|AR|110', 'Rishad Hossain|BAN|BOWL|110', 'Nahid Rana|BAN|BOWL|110',
+    'Liton Das|BAN|WK|110', 'Taskin Ahmed|BAN|BOWL|110', 'Kusal Perera|SL|WK|110', 'Bhanuka Rajapaksa|SL|BAT|110',
+    'Tayyab Tahir|PAK|BAT|110', 'Omair Bin Yousuf|PAK|BAT|110', 'Hussain Talat|PAK|AR|110', 'Qasim Akram|PAK|AR|110'
+  ]],
+  ['SILV1', 'Silver Pakistan Domestic 1 (PKR 60 L)', [
+    'Salman Irshad|PAK|BOWL|60', 'Arshad Iqbal|PAK|BOWL|60', 'Akif Javed|PAK|BOWL|60', 'Rumman Raees|PAK|BOWL|60',
+    'Umaid Asif|PAK|BOWL|60', 'Sohail Khan|PAK|BOWL|60', 'Sameen Gul|PAK|BOWL|60', 'Mohammad Ali|PAK|BOWL|60',
+    'Faisal Akram|PAK|BOWL|60', 'Zahid Mahmood|PAK|BOWL|60', 'Sajid Khan|PAK|BOWL|60', 'Noman Ali|PAK|BOWL|60',
+    'Usman Qadir|PAK|BOWL|60', 'Mubasir Khan|PAK|AR|60', 'Amad Butt|PAK|AR|60', 'Anwar Ali|PAK|AR|60',
+    'Zafar Gohar|PAK|AR|60', 'Danish Aziz|PAK|AR|60', 'Aamer Yamin|PAK|AR|60', 'Hammad Azam|PAK|AR|60'
+  ]],
+  ['SILV2', 'Silver Pakistan Domestic 2 (PKR 60 L)', [
+    'Sharjeel Khan|PAK|BAT|60', 'Ahmed Shehzad|PAK|BAT|60', 'Umar Akmal|PAK|BAT|60', 'Sohaib Maqsood|PAK|BAT|60',
+    'Khurram Manzoor|PAK|BAT|60', 'Zeeshan Malik|PAK|BAT|60', 'Ahsan Ali|PAK|BAT|60', 'Rohail Nazir|PAK|WK|60',
+    'Mohammad Akhlaq|PAK|WK|60', 'Bismillah Khan|PAK|WK|60', 'Saif Badar|PAK|BAT|60', 'Muhammad Huraira|PAK|BAT|60',
+    'Abdul Bangalzai|PAK|BAT|60', 'Yasir Khan|PAK|BAT|60', 'Shawaiz Irfan|PAK|BAT|60', 'Zain Abbas|PAK|BAT|60',
+    'Umar Amin|PAK|BAT|60', 'Rameez Aziz|PAK|BAT|60', 'Asif Afridi|PAK|BOWL|60', 'Kashif Ali|PAK|BOWL|60'
+  ]],
+  ['EMER1', 'Emerging Stars 1 (PKR 60 L)', [
+    'Ubaid Shah|PAK|BOWL|60', 'Hunain Shah|PAK|BOWL|60', 'Khawaja Nafay|PAK|BAT|60', 'Ali Raza|PAK|BOWL|60',
+    'Saad Baig|PAK|WK|60', 'Mohammad Naeem|PAK|BAT|60', 'Shamyl Hussain|PAK|BAT|60', 'Shahzaib Khan|PAK|BAT|60',
+    'Azan Awais|PAK|BAT|60', 'Aimal Khan|PAK|BOWL|60', 'Mohammad Zeeshan|PAK|BOWL|60', 'Amir Hassan|PAK|BOWL|60',
+    'Maaz Sadaqat|PAK|AR|60', 'Sufyan Moqim Jr|PAK|BOWL|60', 'Mohammad Shahzad|PAK|AR|60', 'Riazullah|PAK|BAT|60'
+  ]],
+  ['EMER2', 'Emerging Stars 2 (PKR 60 L)', [
+    'Ghazi Ghori|PAK|WK|60', 'Haris Khan|PAK|WK|60', 'Naveed Ahmed Khan|PAK|BOWL|60', 'Sirajuddin|PAK|BOWL|60',
+    'Ahmed Khan|PAK|AR|60', 'Ali Asfand|PAK|BOWL|60', 'Arafat Minhas Jr|PAK|AR|60', 'Wahaj Riaz|PAK|BAT|60',
+    'Afnan Khan|PAK|AR|60', 'Hamza Nawaz|PAK|BAT|60', 'Hassan Nawaz|PAK|BAT|60', 'Mirza Tahir Baig|PAK|BAT|60',
+    'Muhammad Faizan|PAK|BAT|60', 'Salman Fayyaz|PAK|BOWL|60', 'Zeeshan Zameer|PAK|BOWL|60', 'Abbas Ali|PAK|BOWL|60'
+  ]]
+];
+
+// Build normalized O(1) lookup maps for IPL & PSL
+const IPL_PLAYED_UNCAPPED = new Set([
+  'shashank singh', 'ashutosh sharma', 'nehal wadhera', 'angkrish raghuvanshi',
+  'priyansh arya', 'ayush badoni', 'sameer rizvi', 'shahrukh khan',
+  'vaibhav sooryavanshi', 'ayush mhatre', 'aniket verma', 'smaran ravichandran',
+  'shubham dubey', 'abhinav manohar', 'atharva taide', 'anmolpreet singh',
+  'rahul tewatia', 'naman dhir', 'ramandeep singh', 'abdul samad',
+  'anshul kamboj', 'suryansh shedge', 'vipraj nigam', 'musheer khan',
+  'nishant sindhu', 'arshad khan', 'harsh dubey', 'raj bawa',
+  'anukul roy', 'arshin kulkarni', 'arjun tendulkar', 'swapnil singh',
+  'mahipal lomror', 'lalit yadav', 'harpreet singh bhatia', 'prerak mankad',
+  'prabhsimran singh', 'abishek porel', 'urvil patel', 'kumar kushagra',
+  'robin minz', 'vishnu vinod', 'anuj rawat', 'narayan jagadeesan',
+  'kartik sharma', 'prashant veer', 'yash dayal', 'vaibhav arora',
+  'rasikh dar', 'mohsin khan', 'vijaykumar vyshak', 'yash thakur',
+  'akash madhwal', 'mukesh choudhary', 'simarjeet singh', 'kartik tyagi',
+  'kuldeep sen', 'umran malik', 'akash singh', 'ashwani kumar',
+  'suyash sharma', 'harpreet brar', 'digvesh rathi', 'manav suthar',
+  'm. siddharth', 'zeeshan ansari', 'prashant solanki', 'karn sharma',
+  'kumar kartikeya', 'murugan ashwin', 'vignesh puthur'
+]);
+
+const PSL_PLAYED_EMERGING = new Set([
+  'ubaid shah', 'hunain shah', 'khawaja nafay', 'ali raza', 'saad baig',
+  'mohammad naeem', 'irfan khan niazi', 'sufiyan muqeem', 'mehran mumtaz',
+  'jahandad khan', 'arafat minhas', 'haseebullah khan', 'tayyab tahir',
+  'omair bin yousuf', 'qasim akram', 'mubasir khan', 'faisal akram',
+  'yasir khan', 'mirza tahir baig', 'hassan nawaz'
+]);
+
+function buildLeagueDatabase(rawSets, prefix, homeCountry) {
+  const list = [];
+  const seenNames = new Set();
+  let counter = 1;
+  rawSets.forEach(([setCode, setName, entries]) => {
+    const isCapped = !setCode.startsWith('U') && !setCode.startsWith('EMER') && !setCode.startsWith('SILV');
+    entries.forEach((row) => {
+      const [name, country, role, baseStr] = row.split('|');
+      const key = name.trim().toLowerCase();
+      if (seenNames.has(key)) return;
+      seenNames.add(key);
+      const playedLeague =
+        isCapped ||
+        (prefix === 'i' ? IPL_PLAYED_UNCAPPED.has(key) : PSL_PLAYED_EMERGING.has(key) || setCode === 'SILV1');
+      list.push({
+        id: `${prefix}${counter++}`,
+        name: name.trim(),
+        country: country.trim(),
+        role: role.trim(),
+        isOS: country.trim() !== homeCountry,
+        capped: isCapped,
+        playedLeague,
         setCode,
-        capped: !isUncappedSet,
-        playedLeague: playedStr === '1',
-        _aiCap: computeInternalAiCap(baseLakhs, setCode, league)
-      };
+        setName,
+        basePrice: parseInt(baseStr, 10) || 30
+      });
     });
-};
-
-const ALL_PLAYERS_BY_LEAGUE = {
-  IPL: parsePlayers(RAW_IPL_PLAYERS, 'IPL'),
-  PSL: parsePlayers(RAW_PSL_PLAYERS, 'PSL')
-};
-
-const PLAYER_MAP = {};
-const PLAYER_ID_BY_LEAGUE_NAME = { IPL: {}, PSL: {} };
-['IPL', 'PSL'].forEach((lg) => {
-  ALL_PLAYERS_BY_LEAGUE[lg].forEach((p) => {
-    PLAYER_MAP[p.id] = p;
-    PLAYER_ID_BY_LEAGUE_NAME[lg][p.name] = p.id;
   });
+  return list;
+}
+
+const IPL_ALL_PLAYERS = buildLeagueDatabase(IPL_RAW_SETS, 'i', 'IND');
+const PSL_ALL_PLAYERS = buildLeagueDatabase(PSL_RAW_SETS, 'p', 'PAK');
+
+// Also register any retained players into PLAYER_MAP so squads always resolve cleanly
+const PLAYER_MAP = {};
+[...IPL_ALL_PLAYERS, ...PSL_ALL_PLAYERS].forEach((p) => {
+  PLAYER_MAP[p.id] = p;
 });
 
-// ============================================================================
-// 6. BID VALIDATION & MAX SAFE BID
-// ============================================================================
-const computeMaxSafeBid = (team, league) => {
-  if (!team) return 0;
-  const rules = LEAGUE_RULES[league];
-  const count = (team.rosterIds || []).length;
-  if (count >= rules.maxSquad) return 0;
-  const remainingMinNeeded = Math.max(0, rules.minSquad - count - 1);
-  const reserve = remainingMinNeeded * rules.minBaseLakhs;
-  return Math.max(0, (team.purseLakhs || 0) - reserve);
-};
+function registerRetainedPlayers(retentionsObj, prefix, homeCountry) {
+  const retainedNameSet = new Set();
+  const teamRetainedIds = {};
+  let rIdx = 1;
 
-const validateBid = (team, player, lot, amountLakhs, league) => {
-  if (!team) return { ok: false, reason: 'Select a franchise to bid.' };
-  if (!player || !lot || lot.status !== 'LIVE') return { ok: false, reason: 'Bidding is not active.' };
-  if (lot.highestBidderId === team.id) return { ok: false, reason: 'You already hold the highest bid.' };
-  if ((lot.passedTeamIds || []).includes(team.id)) return { ok: false, reason: 'You passed on this player.' };
+  Object.entries(retentionsObj).forEach(([teamId, info]) => {
+    teamRetainedIds[teamId] = [];
+    info.players.forEach((row) => {
+      const [name, country, role] = row.split('|');
+      const norm = name.trim().toLowerCase();
+      retainedNameSet.add(norm);
+      // Reuse existing ID if present in main pool, else create retained ID
+      const existing = Object.values(PLAYER_MAP).find(
+        (p) => p.id.startsWith(prefix[0]) && p.name.toLowerCase() === norm
+      );
+      if (existing) {
+        teamRetainedIds[teamId].push({ id: existing.id, price: 0, retained: true });
+      } else {
+        const rid = `${prefix}r${rIdx++}`;
+        PLAYER_MAP[rid] = {
+          id: rid,
+          name: name.trim(),
+          country: country.trim(),
+          role: role.trim(),
+          isOS: country.trim() !== homeCountry,
+          setCode: 'RET',
+          setName: 'Retained',
+          basePrice: 0
+        };
+        teamRetainedIds[teamId].push({ id: rid, price: 0, retained: true });
+      }
+    });
+  });
 
-  const rules = LEAGUE_RULES[league];
-  const roster = team.rosterIds || [];
-  if (roster.length >= rules.maxSquad) return { ok: false, reason: `Squad full (${rules.maxSquad}/${rules.maxSquad}).` };
+  return { retainedNameSet, teamRetainedIds };
+}
 
-  const osCount = roster.reduce((acc, pid) => acc + (PLAYER_MAP[pid]?.isOverseas ? 1 : 0), 0);
-  if (player.isOverseas && osCount >= rules.maxOverseas) {
-    return { ok: false, reason: `Overseas limit reached (${rules.maxOverseas}/${rules.maxOverseas}).` };
+const IPL_MINI_DATA = registerRetainedPlayers(IPL_2027_RETENTIONS, 'i', 'IND');
+const PSL_MINI_DATA = registerRetainedPlayers(PSL_2027_RETENTIONS, 'p', 'PAK');
+
+function getModePlayerPool(modeId, filters = {}) {
+  let pool = IPL_ALL_PLAYERS;
+  if (modeId === 'IPL_MEGA') pool = IPL_ALL_PLAYERS;
+  else if (modeId === 'IPL_MINI') {
+    pool = IPL_ALL_PLAYERS.filter((p) => !IPL_MINI_DATA.retainedNameSet.has(p.name.toLowerCase()));
+  } else if (modeId === 'PSL_MEGA') pool = PSL_ALL_PLAYERS;
+  else if (modeId === 'PSL_MINI') {
+    pool = PSL_ALL_PLAYERS.filter((p) => !PSL_MINI_DATA.retainedNameSet.has(p.name.toLowerCase()));
   }
 
-  const maxSafe = computeMaxSafeBid(team, league);
-  if (amountLakhs > maxSafe) {
-    return { ok: false, reason: `Exceeds max safe bid (${fmtLakhs(maxSafe, league)}).` };
+  if (filters.excludeNeverPlayed) {
+    pool = pool.filter((p) => p.playedLeague);
   }
-  if (lot.currentBid !== null && amountLakhs <= lot.currentBid) {
-    return { ok: false, reason: 'Bid must exceed current bid.' };
+  if (filters.excludeUncapped) {
+    pool = pool.filter((p) => p.capped);
   }
-  return { ok: true, reason: '' };
-};
+  return pool;
+}
+
+function shuffleWithinSets(players) {
+  const groups = [];
+  const map = new Map();
+  players.forEach((p) => {
+    if (!map.has(p.setCode)) {
+      const arr = [];
+      map.set(p.setCode, arr);
+      groups.push(arr);
+    }
+    map.get(p.setCode).push(p.id);
+  });
+  const out = [];
+  groups.forEach((ids) => {
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    out.push(...ids);
+  });
+  return out;
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function getLocalUid() {
+  const key = 'ca_v2_local_uid';
+  try {
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = `loc_${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem(key, id);
+    }
+    return id;
+  } catch (e) {
+    return `loc_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+// Synthesized Web Audio sound effects (safe on Safari & Instagram WebView)
+function playAudioCue(type, enabled) {
+  if (!enabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    const t = ctx.currentTime;
+    if (type === 'bid') {
+      osc.frequency.setValueAtTime(580, t);
+      osc.frequency.exponentialRampToValueAtTime(860, t + 0.06);
+      gain.gain.setValueAtTime(0.08, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    } else if (type === 'sold') {
+      osc.frequency.setValueAtTime(523, t);
+      osc.frequency.setValueAtTime(659, t + 0.08);
+      osc.frequency.setValueAtTime(784, t + 0.16);
+      gain.gain.setValueAtTime(0.1, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      osc.start(t);
+      osc.stop(t + 0.32);
+    } else if (type === 'unsold') {
+      osc.frequency.setValueAtTime(260, t);
+      osc.frequency.exponentialRampToValueAtTime(170, t + 0.18);
+      gain.gain.setValueAtTime(0.07, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    }
+  } catch (e) {
+    // Ignore audio policy blocks
+  }
+}
 
 // ============================================================================
-// 7. ROOT ERROR BOUNDARY WITH STORAGE RESET
+// ERROR BOUNDARY (PREVENTS WHITE SCREENS)
 // ============================================================================
 class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
     this.state = { hasError: false, message: '' };
   }
-
   static getDerivedStateFromError(error) {
-    return { hasError: true, message: error?.message || 'Unexpected runtime error.' };
+    return { hasError: true, message: error?.message || 'Unexpected UI error' };
   }
-
-  componentDidCatch() {
-    // safely caught
+  componentDidCatch(error) {
+    console.error('Auction ErrorBoundary:', error);
   }
-
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#070b14] text-slate-100 flex items-center justify-center p-4 font-sans">
-          <div className="max-w-md w-full bg-[#0e1525] border border-rose-500/40 rounded-2xl p-6 space-y-4 text-center shadow-2xl">
-            <div className="text-rose-400 font-black text-lg">Auction Studio Recovery</div>
-            <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono break-words">
-              {this.state.message}
-            </div>
+        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-slate-900 border border-red-500/40 rounded-2xl p-6 text-center space-y-4">
+            <AlertTriangle className="w-10 h-10 text-red-400 mx-auto" />
+            <h2 className="text-xl font-black">Auction Studio Recovery</h2>
+            <p className="text-xs text-slate-400 break-words">{this.state.message}</p>
             <button
               type="button"
-              onClick={() => {
-                clearAppStorage();
-                this.setState({ hasError: false, message: '' });
-              }}
-              className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm"
+              onClick={() => window.location.reload()}
+              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm"
             >
-              Reset Storage &amp; Reload
+              Reload App
             </button>
           </div>
         </div>
@@ -958,815 +813,111 @@ class ErrorBoundary extends Component {
 }
 
 // ============================================================================
-// 8. REUSABLE SVG TEAM CREST & COMPACT COUNTDOWN TIMER
+// MAIN APPLICATION
 // ============================================================================
-const TeamCrest = React.memo(function TeamCrest({ team, size = 32 }) {
-  if (!team) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className="rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] font-black text-slate-400 shrink-0"
-      >
-        —
-      </div>
-    );
-  }
-  const fontSize = team.short.length > 3 ? 22 : team.short.length === 3 ? 26 : 30;
-  return (
-    <svg width={size} height={size} viewBox="0 0 100 100" className="shrink-0 drop-shadow-sm" aria-label={team.name}>
-      <path
-        d="M50 5 L90 18 V48 C90 73 72 88 50 96 C28 88 10 73 10 48 V18 Z"
-        fill={team.color}
-        stroke={team.accent}
-        strokeWidth="6"
-      />
-      <path d="M50 13 L82 24 V48 C82 68 67 80 50 87 C33 80 18 68 18 48 V24 Z" fill="rgba(2,6,23,0.42)" />
-      <text
-        x="50"
-        y="59"
-        textAnchor="middle"
-        fill="#FFFFFF"
-        fontWeight="900"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize={fontSize}
-        letterSpacing="1"
-      >
-        {team.short}
-      </text>
-    </svg>
-  );
-});
-
-const AuctionTimer = React.memo(function AuctionTimer({ deadlineMs, paused, status, totalSec, soundOn }) {
-  const [remMs, setRemMs] = useState(totalSec * 1000);
-  const lastSecRef = useRef(-1);
-
-  useEffect(() => {
-    if (status !== 'LIVE' || !deadlineMs) {
-      setRemMs(totalSec * 1000);
-      lastSecRef.current = -1;
-      return undefined;
-    }
-    if (paused) return undefined;
-
-    const tick = () => {
-      const left = Math.max(0, deadlineMs - Date.now());
-      setRemMs(left);
-      const sec = Math.ceil(left / 1000);
-      if (soundOn && sec > 0 && sec <= 3 && sec !== lastSecRef.current) {
-        lastSecRef.current = sec;
-        sfx.tick(sec <= 2);
-      }
-    };
-    tick();
-    const id = setInterval(tick, 100);
-    return () => clearInterval(id);
-  }, [deadlineMs, paused, status, totalSec, soundOn]);
-
-  const secs = Math.ceil(remMs / 1000);
-  const pct = Math.max(0, Math.min(100, (remMs / Math.max(1000, totalSec * 1000)) * 100));
-  const urgent = secs <= 3 && status === 'LIVE' && !paused;
-
-  return (
-    <div className="flex flex-col items-end min-w-[72px]">
-      <div
-        className={`text-xl sm:text-2xl font-mono font-black leading-none ${
-          paused ? 'text-slate-400' : urgent ? 'text-rose-400 animate-pulse' : 'text-amber-400'
-        }`}
-      >
-        {paused ? 'PAUSED' : `${secs}s`}
-      </div>
-      <div className="w-16 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
-        <div className={`h-full transition-all duration-100 ${urgent ? 'bg-rose-500' : 'bg-amber-400'}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-});
-
-// ============================================================================
-// 9. LIVE FEED & CHAT (11PX SLIDING 3-BID CHIPS + 14PX CHAT + PERMANENT SOLD)
-// ============================================================================
-const LiveFeedChat = React.memo(function LiveFeedChat({
-  messages,
-  teamsById,
-  league,
-  onSendChat,
-  chatFilter,
-  setChatFilter,
-  title = 'Live Feed & Chat'
-}) {
-  const [text, setText] = useState('');
-  const endRef = useRef(null);
-
-  const visibleMessages = useMemo(() => {
-    const list = Array.isArray(messages) ? messages : [];
-    if (chatFilter === 'CHAT') return list.filter((m) => m.type === 'chat');
-    if (chatFilter === 'BIDS') return list.filter((m) => m.type === 'bid');
-    return list.filter((m) => m.type !== 'unsold');
-  }, [messages, chatFilter]);
-
-  useEffect(() => {
-    try {
-      endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
-    } catch {
-      // ignore
-    }
-  }, [visibleMessages.length]);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const cleaned = text.trim();
-    if (!cleaned) return;
-    onSendChat(cleaned);
-    setText('');
-  };
-
-  return (
-    <div className="flex flex-col h-full min-h-0 bg-[#0b111e] border border-slate-800 rounded-xl overflow-hidden">
-      <div className="px-3 py-2 bg-[#0e1628] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
-        <div className="text-[11px] font-black uppercase tracking-wider text-slate-300 truncate">{title}</div>
-        <div className="flex items-center gap-1 shrink-0">
-          {['ALL', 'CHAT', 'BIDS'].map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setChatFilter(f)}
-              className={`px-2 py-0.5 rounded text-[10px] font-black transition ${
-                chatFilter === f
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
-              }`}
-            >
-              {f === 'ALL' ? 'All' : f === 'CHAT' ? 'Chat' : 'Bids'}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-1.5">
-        {visibleMessages.length === 0 ? (
-          <div className="text-center text-xs text-slate-500 py-6">No messages yet. Say hello to the room.</div>
-        ) : null}
-
-        {visibleMessages.map((m) => {
-          if (m.type === 'bid') {
-            const t = teamsById[m.teamId];
-            return (
-              <div
-                key={m.id}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900/90 border border-slate-800 text-[11px] leading-tight text-slate-300 mr-1.5"
-              >
-                <TeamCrest team={t} size={14} />
-                <span className="font-bold text-white">{m.teamShort}</span>
-                <span className="text-slate-400">bids</span>
-                <span className="font-mono font-bold text-amber-300">{fmtLakhs(m.amountLakhs, league)}</span>
-              </div>
-            );
-          }
-
-          if (m.type === 'sold') {
-            const t = teamsById[m.teamId];
-            return (
-              <div
-                key={m.id}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/35 text-xs leading-snug"
-              >
-                <TeamCrest team={t} size={22} />
-                <div className="min-w-0 flex-1">
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black text-[10px] mr-1.5">
-                    SOLD
-                  </span>
-                  <span className="font-black text-white">{m.playerName}</span>
-                  <span className="text-slate-400"> to </span>
-                  <span className="font-bold text-amber-300">{m.teamName || m.teamShort}</span>
-                  <span className="text-slate-400"> for </span>
-                  <span className="font-mono font-black text-emerald-300">{fmtLakhs(m.priceLakhs, league)}</span>
-                </div>
-              </div>
-            );
-          }
-
-          if (m.type === 'system') {
-            return (
-              <div
-                key={m.id}
-                className="px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/30 text-[11px] font-semibold text-sky-300 text-center"
-              >
-                {m.text}
-              </div>
-            );
-          }
-
-          const senderTeam = m.teamId ? teamsById[m.teamId] : null;
-          return (
-            <div key={m.id} className="bg-[#121c30] border border-slate-700/80 rounded-xl px-3 py-2 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-[11px]">
-                {senderTeam ? <TeamCrest team={senderTeam} size={16} /> : null}
-                <span className="font-black text-amber-300">{m.sender}</span>
-                {senderTeam ? (
-                  <span className="px-1.5 rounded bg-slate-800 text-[10px] font-bold text-slate-300">{senderTeam.short}</span>
-                ) : null}
-              </div>
-              <div className="text-[14px] leading-snug text-slate-100 break-words">{m.text}</div>
-            </div>
-          );
-        })}
-        <div ref={endRef} />
-      </div>
-
-      <form onSubmit={handleSubmit} className="p-2 bg-[#0e1628] border-t border-slate-800 flex items-center gap-1.5 shrink-0">
-        <input
-          type="text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Message the auction room..."
-          maxLength={220}
-          className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-        />
-        <button
-          type="submit"
-          className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shrink-0 touch-manipulation select-none"
-        >
-          Send
-        </button>
-      </form>
-    </div>
-  );
-});
-
-// ============================================================================
-// 10. MODALS: READ-ONLY SETS & POOL, SQUADS, INVITE FRIENDS
-// ============================================================================
-const SetsModal = React.memo(function SetsModal({
-  open,
-  onClose,
-  league,
-  queueIds,
-  currentIndex,
-  soldLog,
-  unsoldIds
-}) {
-  const [viewMode, setViewMode] = useState('SETS');
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('ALL');
-  const [expandedSet, setExpandedSet] = useState('');
-
-  const setsMeta = useMemo(() => getSetsMeta(league), [league]);
-  const soldSet = useMemo(() => new Set((soldLog || []).map((s) => s.playerId)), [soldLog]);
-  const unsoldSet = useMemo(() => new Set(unsoldIds || []), [unsoldIds]);
-
-  const currentSetCode = useMemo(() => {
-    const curId = queueIds[currentIndex];
-    return curId && PLAYER_MAP[curId] ? PLAYER_MAP[curId].setCode : '';
-  }, [queueIds, currentIndex]);
-
-  const groupedSets = useMemo(() => {
-    const byCode = {};
-    setsMeta.forEach((s) => {
-      byCode[s.code] = { ...s, players: [], firstIdx: -1, lastIdx: -1 };
-    });
-    queueIds.forEach((pid, idx) => {
-      const p = PLAYER_MAP[pid];
-      if (!p) return;
-      if (!byCode[p.setCode]) {
-        byCode[p.setCode] = { code: p.setCode, name: p.setCode, players: [], firstIdx: -1, lastIdx: -1 };
-      }
-      if (byCode[p.setCode].firstIdx === -1) byCode[p.setCode].firstIdx = idx;
-      byCode[p.setCode].lastIdx = idx;
-      byCode[p.setCode].players.push(p);
-    });
-    return Object.values(byCode).filter((s) => s.players.length > 0);
-  }, [setsMeta, queueIds]);
-
-  const filteredPlayers = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return queueIds
-      .map((pid) => PLAYER_MAP[pid])
-      .filter(Boolean)
-      .filter((p) => (roleFilter === 'ALL' ? true : p.roleCode === roleFilter))
-      .filter((p) =>
-        !q ? true : p.name.toLowerCase().includes(q) || p.country.toLowerCase().includes(q) || p.setCode.toLowerCase().includes(q)
-      )
-      .slice(0, 100);
-  }, [queueIds, search, roleFilter]);
-
-  if (!open) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-3">
-      <div className="max-w-2xl w-full max-h-[88vh] bg-[#0e1525] border border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="px-4 py-3 bg-[#0b111e] border-b border-slate-800 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-black text-base text-white">Sets &amp; Player Pool ({queueIds.length})</h2>
-            <div className="text-[11px] text-slate-400">Official sequential order · Upcoming sets are sorted alphabetically.</div>
-          </div>
-          <button type="button" onClick={onClose} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-black text-slate-300">
-            ✕
-          </button>
-        </div>
-
-        <div className="px-4 py-2 bg-[#0b111e] border-b border-slate-800 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('SETS')}
-            className={`px-3 py-1 rounded-lg text-xs font-black ${
-              viewMode === 'SETS' ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-700'
-            }`}
-          >
-            By Sets
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('ALL')}
-            className={`px-3 py-1 rounded-lg text-xs font-black ${
-              viewMode === 'ALL' ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-700'
-            }`}
-          >
-            Search All Players
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {viewMode === 'SETS' ? (
-            groupedSets.map((s) => {
-              const isLive = s.code === currentSetCode;
-              const isDone = s.lastIdx < currentIndex;
-              const isOpen = expandedSet === s.code;
-              const displayPlayers = isDone || isLive ? s.players : [...s.players].sort((a, b) => a.name.localeCompare(b.name));
-              return (
-                <div key={s.code} className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden">
-                  <div className="px-3 py-2.5 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedSet(isOpen ? '' : s.code)}
-                      className="flex items-center gap-2 text-left min-w-0 flex-1"
-                    >
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs font-black">{s.code}</span>
-                      <span className="font-bold text-sm text-white truncate">{s.name}</span>
-                      <span className="text-xs text-slate-400">({s.players.length})</span>
-                    </button>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-black shrink-0 ${
-                        isLive
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : isDone
-                          ? 'bg-slate-800 text-slate-400'
-                          : 'bg-sky-500/15 text-sky-300'
-                      }`}
-                    >
-                      {isLive ? 'LIVE NOW' : isDone ? 'COMPLETED' : 'UPCOMING'}
-                    </span>
-                  </div>
-                  {isOpen ? (
-                    <div className="px-3 pb-2.5 pt-1 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {displayPlayers.map((p) => {
-                        const statusText = soldSet.has(p.id) ? 'SOLD' : unsoldSet.has(p.id) ? 'UNSOLD' : fmtLakhs(p.baseLakhs, league);
-                        return (
-                          <div key={p.id} className="flex items-center justify-between text-xs bg-slate-900/70 rounded-lg px-2.5 py-1.5">
-                            <div className="truncate pr-2">
-                              <span className="font-semibold text-white">{p.name}</span>
-                              <span className="text-slate-400 ml-1.5 text-[10px]">{p.role} · {p.country}</span>
-                            </div>
-                            <span className="font-mono text-[10px] text-amber-300 shrink-0">{statusText}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })
-          ) : (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search player, country, or set code (e.g. UBA1)..."
-                  className="flex-1 min-w-[180px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-                />
-                <div className="flex items-center gap-1">
-                  {['ALL', 'BA', 'BW', 'AR', 'WK'].map((rc) => (
-                    <button
-                      key={rc}
-                      type="button"
-                      onClick={() => setRoleFilter(rc)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black ${
-                        roleFilter === rc ? 'bg-amber-400 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-700'
-                      }`}
-                    >
-                      {rc === 'ALL' ? 'All' : ROLE_MAP[rc]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {filteredPlayers.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs">
-                    <div className="min-w-0 pr-2">
-                      <div className="font-bold text-white truncate">{p.name}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {p.role} · {p.country} · {p.setCode}
-                      </div>
-                    </div>
-                    <div className="font-mono text-[11px] text-amber-300 shrink-0">{fmtLakhs(p.baseLakhs, league)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-});
-
-const SquadsModal = React.memo(function SquadsModal({ open, onClose, teams, league, soldLog }) {
-  const [selectedId, setSelectedId] = useState('');
-  const rules = LEAGUE_RULES[league];
-
-  const priceByPlayerId = useMemo(() => {
-    const map = {};
-    (soldLog || []).forEach((s) => {
-      map[s.playerId] = s.priceLakhs;
-    });
-    return map;
-  }, [soldLog]);
-
-  if (!open) return null;
-
-  const activeTeam = teams.find((t) => t.id === selectedId) || teams[0];
-  const roster = (activeTeam?.rosterIds || []).map((pid) => PLAYER_MAP[pid]).filter(Boolean);
-  const osCount = roster.filter((p) => p.isOverseas).length;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-3">
-      <div className="max-w-3xl w-full max-h-[88vh] bg-[#0e1525] border border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-        <div className="px-4 py-3 bg-[#0b111e] border-b border-slate-800 flex items-center justify-between gap-2">
-          <h2 className="font-black text-base text-white">
-            {league} Squads ({teams.length} Franchises)
-          </h2>
-          <button type="button" onClick={onClose} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-black text-slate-300">
-            ✕
-          </button>
-        </div>
-
-        <div className="p-3 border-b border-slate-800 flex items-center gap-1.5 overflow-x-auto">
-          {teams.map((t) => {
-            const active = activeTeam && t.id === activeTeam.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelectedId(t.id)}
-                className={`shrink-0 px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-black transition ${
-                  active ? 'bg-amber-400/20 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'
-                }`}
-              >
-                <TeamCrest team={t} size={20} />
-                <span>{t.short}</span>
-                <span className="text-[10px] font-mono text-amber-300">{fmtLakhs(t.purseLakhs, league)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {activeTeam ? (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
-              <div className="flex items-center gap-2.5">
-                <TeamCrest team={activeTeam} size={40} />
-                <div>
-                  <div className="font-black text-sm text-white">{activeTeam.name}</div>
-                  <div className="text-xs text-slate-400">
-                    Manager: <span className="text-slate-200 font-semibold">{activeTeam.ownerName || (activeTeam.isAi ? 'AI Franchise' : 'Open')}</span>
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 text-xs">
-                <div>
-                  <div className="text-[10px] text-slate-400">Purse Left</div>
-                  <div className="font-mono font-black text-amber-400">{fmtLakhs(activeTeam.purseLakhs, league)}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-slate-400">Squad / OS</div>
-                  <div className="font-black text-white">
-                    {roster.length}/{rules.maxSquad} · {osCount}/{rules.maxOverseas} OS
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {roster.length === 0 ? (
-              <div className="text-center text-xs text-slate-500 py-8">No players signed yet.</div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {roster.map((p) => {
-                  const boughtPrice = priceByPlayerId[p.id];
-                  return (
-                    <div key={p.id} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs text-white truncate">{p.name}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {p.role} · {p.country} ({p.isOverseas ? 'Overseas' : rules.localLabel})
-                        </div>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-black shrink-0 ${
-                          boughtPrice ? 'bg-emerald-500/15 text-emerald-300' : 'bg-sky-500/15 text-sky-300'
-                        }`}
-                      >
-                        {boughtPrice ? fmtLakhs(boughtPrice, league) : 'Retained'}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-});
-
-const InviteModal = React.memo(function InviteModal({
-  open,
-  onClose,
-  roomCode,
-  league,
-  mode,
-  customShareUrl,
-  setCustomShareUrl,
-  latencyMs,
-  onToast
-}) {
-  const [fallbackCopyText, setFallbackCopyText] = useState('');
-
-  if (!open) return null;
-
-  const rawLoc = typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
-  const detectedValidUrl = isSandboxUrl(rawLoc) ? '' : rawLoc;
-  const activeBaseUrl = (customShareUrl || '').trim() || detectedValidUrl;
-  const isGeminiShareLink = /g\.co\/gemini\/share|gemini\.google\.com\/share/i.test(activeBaseUrl);
-
-  const joinUrl = activeBaseUrl
-    ? isGeminiShareLink
-      ? activeBaseUrl
-      : `${activeBaseUrl}${activeBaseUrl.includes('?') ? '&' : '?'}room=${encodeURIComponent(roomCode)}`
-    : '';
-
-  const copyLinkPayload = joinUrl ? (isGeminiShareLink ? `${joinUrl} (Room Code: ${roomCode})` : joinUrl) : '';
-  const modeLabel = `${league} ${mode.replace(/_/g, ' ')}`;
-  const igMessage = [
-    `Join my ${modeLabel} Live Auction!`,
-    `Room Code: ${roomCode}`,
-    joinUrl ? `Link: ${joinUrl}` : '',
-    `Tap the link to join Room ${roomCode}.`
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const copyWithFeedback = async (val, msg) => {
-    const ok = await safeCopyText(val);
-    if (ok) {
-      setFallbackCopyText('');
-      onToast(msg);
-    } else {
-      setFallbackCopyText(val);
-      onToast('Clipboard blocked — copy from the box below');
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-[#0e1525] border border-slate-700 rounded-2xl p-5 space-y-3.5 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-black text-base text-white">Invite Friends</h2>
-            <div className="text-[11px] text-slate-400">Instagram DM, WhatsApp, or Direct Link</div>
-          </div>
-          <button type="button" onClick={onClose} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-black text-slate-300">
-            ✕
-          </button>
-        </div>
-
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-center space-y-2">
-          <div className="text-[10px] font-black uppercase tracking-widest text-slate-400">Room Code</div>
-          <div className="text-3xl font-mono font-black tracking-[0.2em] text-amber-400">{roomCode}</div>
-          <div className="flex items-center justify-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => copyWithFeedback(roomCode, 'Room Code Copied!')}
-              className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-white"
-            >
-              Copy Room Code
-            </button>
-            <span
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${
-                fbEnabled ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-              }`}
-            >
-              {fbEnabled ? `Cloud Live${latencyMs ? ` · ${latencyMs}ms` : ''}` : 'Local Mode'}
-            </span>
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-            {detectedValidUrl ? 'Detected Site URL' : 'Your Hosted / Share URL (Optional)'}
-          </label>
-          <input
-            type="url"
-            value={customShareUrl}
-            onChange={(e) => setCustomShareUrl(e.target.value)}
-            placeholder={detectedValidUrl || 'https://your-auction-site.vercel.app'}
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!copyLinkPayload) {
-                onToast('Paste your site URL above first');
-                return;
-              }
-              copyWithFeedback(copyLinkPayload, 'Direct Link Copied!');
-            }}
-            className="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs sm:text-sm"
-          >
-            Copy Direct Link
-          </button>
-          <button
-            type="button"
-            onClick={() => copyWithFeedback(igMessage, 'Instagram DM Invite Copied!')}
-            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white font-black text-xs sm:text-sm"
-          >
-            Copy Instagram DM Invite
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                if (typeof navigator !== 'undefined' && navigator.share) {
-                  await navigator.share({ title: `${modeLabel} Live Auction`, text: igMessage, ...(joinUrl ? { url: joinUrl } : {}) });
-                  return;
-                }
-              } catch {
-                // fallback
-              }
-              copyWithFeedback(igMessage, 'Invite Copied!');
-            }}
-            className="w-full py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm"
-          >
-            Share via Phone
-          </button>
-        </div>
-
-        {fallbackCopyText ? (
-          <div className="bg-slate-950 border border-amber-400/50 rounded-lg p-2 space-y-1">
-            <div className="text-[10px] font-bold text-amber-300">Tap &amp; Copy Manually:</div>
-            <input
-              type="text"
-              readOnly
-              value={fallbackCopyText}
-              onFocus={(e) => e.target.select()}
-              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono text-white"
-            />
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-});
-
-// ============================================================================
-// 11. MAIN STUDIO COMPONENT
-// ============================================================================
-function CricketAuctionStudio() {
-  const [fbUser, setFbUser] = useState(null);
-  const [authReady, setAuthReady] = useState(!fbEnabled);
-  const [localUid] = useState(() => `local-${Math.random().toString(36).slice(2, 9)}`);
-  const [busyAction, setBusyAction] = useState('');
-  const [joinError, setJoinError] = useState('');
-  const [latencyMs, setLatencyMs] = useState(null);
-  const [syncingBid, setSyncingBid] = useState(false);
-
-  const [screen, setScreen] = useState('HOME');
-  const [league, setLeague] = useState('IPL');
-  const [mode, setMode] = useState('MEGA');
-  const [displayName, setDisplayName] = useState('Franchise Director');
-  const [roomCode, setRoomCode] = useState('');
-  const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [deepLinkBanner, setDeepLinkBanner] = useState(false);
-  const [hostUid, setHostUid] = useState('');
-  const [customShareUrl, setCustomShareUrl] = useState(() => safeGetStorage('share_url', ''));
-
-  const [settings, setSettings] = useState({
-    bidTimerSec: 10,
-    fillAi: true,
-    randomizeWithinSets: true,
-    includeUncapped: true,
-    excludeNeverPlayed: false
-  });
-
-  const [teams, setTeams] = useState([]);
-  const [myTeamId, setMyTeamId] = useState('');
-  const [queueIds, setQueueIds] = useState([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [lot, setLot] = useState({
-    lotId: '',
-    lotVersion: 0,
-    playerId: '',
-    currentBid: null,
-    highestBidderId: null,
-    bidCount: 0,
-    passedTeamIds: [],
-    status: 'WAITING',
-    deadlineMs: null
-  });
-  const [paused, setPaused] = useState(false);
-  const [soldLog, setSoldLog] = useState([]);
-  const [unsoldIds, setUnsoldIds] = useState([]);
-  const [messages, setMessages] = useState([]);
-
-  const [soundOn, setSoundOn] = useState(true);
-  const [chatFilter, setChatFilter] = useState('ALL');
-  const [stackedLayout, setStackedLayout] = useState(false);
-  const [setsModalOpen, setSetsModalOpen] = useState(false);
-  const [squadsModalOpen, setSquadsModalOpen] = useState(false);
-  const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  const [toast, setToast] = useState('');
-
-  const stateRef = useRef({});
-  const bcRef = useRef(null);
-  const transitionTimerRef = useRef(null);
-
-  const myUid = fbUser?.uid || localUid;
-  const isHost = !hostUid || hostUid === myUid;
-
-  const showToast = useCallback((msg) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2200);
-  }, []);
-
-  useEffect(() => {
-    safeSetStorage('share_url', customShareUrl || '');
-  }, [customShareUrl]);
-
-  // Dynamic --app-h for Instagram WebView + Web Audio unlock on first gesture
+function CricketAuctionAppInner() {
+  // Mobile & Instagram WebView --app-h viewport height fix
   useEffect(() => {
     const updateH = () => {
-      try {
-        const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-        document.documentElement.style.setProperty('--app-h', `${Math.round(h)}px`);
-      } catch {
-        // ignore
-      }
+      const h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+      document.documentElement.style.setProperty('--app-h', `${h}px`);
     };
-    const unlock = () => sfx.unlock();
     updateH();
     window.addEventListener('resize', updateH);
     if (window.visualViewport) window.visualViewport.addEventListener('resize', updateH);
-    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
-    window.addEventListener('touchstart', unlock, { once: true, passive: true });
     return () => {
       window.removeEventListener('resize', updateH);
       if (window.visualViewport) window.visualViewport.removeEventListener('resize', updateH);
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('touchstart', unlock);
     };
   }, []);
 
-  // Auto-fill Room Code from ?room= / #room= deep link
-  useEffect(() => {
+  // Auth & Sync State
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isCloud, setIsCloud] = useState(IS_CLOUD_AVAILABLE);
+  const [syncState, setSyncState] = useState(IS_CLOUD_AVAILABLE ? 'connecting' : 'local');
+  const [toast, setToast] = useState(null);
+
+  // Home / Create Room Form
+  const [displayName, setDisplayName] = useState(() => {
     try {
-      if (typeof window === 'undefined') return;
-      const params = new URLSearchParams(window.location.search);
-      let rawRoom = params.get('room');
-      if (!rawRoom && window.location.hash) {
-        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-        rawRoom = hashParams.get('room');
-      }
-      const code = normalizeRoomCode(rawRoom);
-      if (code.length >= 4) {
-        setJoinCodeInput(code);
-        setDeepLinkBanner(true);
-      }
-    } catch {
-      // ignore
+      return localStorage.getItem('ca_v2_name') || '';
+    } catch (e) {
+      return '';
     }
+  });
+  const [selectedMode, setSelectedMode] = useState('IPL_MEGA');
+  const [timerDurationSec, setTimerDurationSec] = useState(15);
+  const [excludeNeverPlayed, setExcludeNeverPlayed] = useState(false);
+  const [excludeUncapped, setExcludeUncapped] = useState(false);
+  const [customPurseLakhs, setCustomPurseLakhs] = useState(null);
+  const [maxSquadSetting, setMaxSquadSetting] = useState(25);
+  const [minSquadSetting, setMinSquadSetting] = useState(18);
+  const [maxOSSetting, setMaxOSSetting] = useState(8);
+  const [acceleratedRound, setAcceleratedRound] = useState(true);
+  const [aiBotsEnabled, setAiBotsEnabled] = useState(false);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(true);
+  const [showLobbySettings, setShowLobbySettings] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // Sync default squad rules when switching mode on Home screen
+  useEffect(() => {
+    const cfg = MODE_CONFIG[selectedMode];
+    if (!cfg) return;
+    setCustomPurseLakhs(null);
+    setMaxSquadSetting(cfg.maxSquad);
+    setMinSquadSetting(cfg.minSquad);
+    setMaxOSSetting(cfg.maxOS);
+  }, [selectedMode]);
+
+  const previewPoolCount = useMemo(() => {
+    return getModePlayerPool(selectedMode, { excludeNeverPlayed, excludeUncapped }).length;
+  }, [selectedMode, excludeNeverPlayed, excludeUncapped]);
+
+  // Active Room & Separate Chat State
+  const [roomCode, setRoomCode] = useState('');
+  const [room, setRoom] = useState(null);
+  const [messages, setMessages] = useState([]);
+
+  // UI State
+  const [activeTab, setActiveTab] = useState('feed'); // feed | chat | squads
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [chatText, setChatText] = useState('');
+  const [showPoolModal, setShowPoolModal] = useState(false);
+  const [poolSearch, setPoolSearch] = useState('');
+  const [selectedSquadTeam, setSelectedSquadTeam] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [biddingBusy, setBiddingBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now());
+
+  // Refs for Host-Authoritative State Machine (Prevents double-sell & freezes)
+  const isAdvancingRef = useRef(false);
+  const lastTurnKeyRef = useRef('');
+  const lastFailSafeTsRef = useRef(0);
+  const bcRef = useRef(null);
+  const lastFeedCountRef = useRef(0);
+  const lastMsgCountRef = useRef(0);
+  const chatEndRef = useRef(null);
+
+  const showToast = useCallback((msg, type = 'info') => {
+    setToast({ msg, type, id: Date.now() });
+    setTimeout(() => {
+      setToast((prev) => (prev && Date.now() - prev.id >= 2300 ? null : prev));
+    }, 2500);
   }, []);
 
-  // Firebase Auth initialization
+  // 1. Auth Initialization (Rule 3: Auth FIRST before any Firestore query)
   useEffect(() => {
-    if (!fbEnabled || !fbAuth) {
+    if (!IS_CLOUD_AVAILABLE) {
+      setUser({ uid: getLocalUid() });
+      setIsCloud(false);
+      setSyncState('local');
       setAuthReady(true);
-      return undefined;
+      return;
     }
+
     let mounted = true;
     const initAuth = async () => {
       try {
@@ -1775,1293 +926,2018 @@ function CricketAuctionStudio() {
         } else {
           await signInAnonymously(fbAuth);
         }
-      } catch {
-        if (mounted) setAuthReady(true);
+      } catch (err) {
+        console.warn('Firebase Auth fallback to Local Mode:', err?.message);
+        if (mounted) {
+          setUser({ uid: getLocalUid() });
+          setIsCloud(false);
+          setSyncState('local');
+          setAuthReady(true);
+        }
       }
     };
     initAuth();
-    const unsub = onAuthStateChanged(fbAuth, (user) => {
-      if (mounted) {
-        setFbUser(user || null);
+
+    const unsub = onAuthStateChanged(fbAuth, (u) => {
+      if (!mounted) return;
+      if (u) {
+        setUser(u);
+        setIsCloud(true);
+        setSyncState('live');
         setAuthReady(true);
       }
     });
+
     return () => {
       mounted = false;
       unsub();
     };
   }, []);
 
-  const teamsById = useMemo(() => {
-    const map = {};
-    teams.forEach((t) => {
-      map[t.id] = t;
-    });
-    return map;
-  }, [teams]);
-
-  const myTeam = myTeamId ? teamsById[myTeamId] || null : null;
-  const currentPlayer = lot.playerId ? PLAYER_MAP[lot.playerId] || null : null;
-  const leadingTeam = lot.highestBidderId ? teamsById[lot.highestBidderId] || null : null;
-  const rules = LEAGUE_RULES[league];
-
-  const nextIncLakhs = useMemo(() => {
-    if (!currentPlayer || lot.currentBid === null) return 0;
-    return getBidIncrementLakhs(lot.currentBid, league);
-  }, [currentPlayer, lot.currentBid, league]);
-
-  const nextBidLakhs = useMemo(() => {
-    if (!currentPlayer) return 0;
-    if (lot.currentBid === null) return currentPlayer.baseLakhs;
-    return lot.currentBid + nextIncLakhs;
-  }, [currentPlayer, lot.currentBid, nextIncLakhs]);
-
-  const myBidCheck = useMemo(
-    () => validateBid(myTeam, currentPlayer, lot, nextBidLakhs, league),
-    [myTeam, currentPlayer, lot, nextBidLakhs, league]
-  );
-
-  const setProgressText = useMemo(() => {
-    if (!currentPlayer) return 'Auction Complete';
-    const setIds = queueIds.filter((pid) => PLAYER_MAP[pid]?.setCode === currentPlayer.setCode);
-    const pos = setIds.indexOf(currentPlayer.id) + 1;
-    return `Set ${currentPlayer.setCode} · Lot ${Math.max(1, pos)}/${setIds.length}`;
-  }, [currentPlayer, queueIds]);
-
-  const syncRoomPatch = useCallback(
-    (patch) => {
-      if (!roomCode) return;
-      if (fbEnabled && fbDb && fbUser) {
-        const ref = getRoomDocRef(roomCode);
-        if (ref) {
-          setDoc(ref, sanitizeForFirestore({ ...patch, updatedAt: Date.now() }), { merge: true }).catch(() => {});
-        }
-        return;
-      }
-      try {
-        const store = JSON.parse(safeGetStorage('rooms', '{}') || '{}');
-        const nextRoom = { ...(store[roomCode] || {}), ...patch, updatedAt: Date.now() };
-        store[roomCode] = nextRoom;
-        safeSetStorage('rooms', JSON.stringify(store));
-        if (bcRef.current) bcRef.current.postMessage({ roomCode, data: nextRoom });
-      } catch {
-        // ignore
-      }
-    },
-    [roomCode, fbUser]
-  );
-
-  const applyRemoteRoom = useCallback((d) => {
-    if (!d) return;
-    if (d.league) setLeague(d.league);
-    if (d.mode) setMode(d.mode);
-    if (d.hostUid) setHostUid(d.hostUid);
-    if (d.settings) setSettings(d.settings);
-    if (Array.isArray(d.teams)) setTeams(d.teams);
-    if (Array.isArray(d.queueIds)) setQueueIds(d.queueIds);
-    if (typeof d.currentIndex === 'number') setCurrentIndex(d.currentIndex);
-    if (d.lot) setLot(d.lot);
-    if (typeof d.paused === 'boolean') setPaused(d.paused);
-    if (Array.isArray(d.soldLog)) setSoldLog(d.soldLog);
-    if (Array.isArray(d.unsoldIds)) setUnsoldIds(d.unsoldIds);
-    if (Array.isArray(d.chat)) setMessages(d.chat);
-    if (d.screen && d.screen !== 'HOME') setScreen(d.screen);
+  // Firestore Strict Paths (Rule 1)
+  const getRoomRef = useCallback((code) => {
+    return doc(fbDb, 'artifacts', APP_ID, 'public', 'data', 'auction_rooms', code);
   }, []);
 
+  // SEPARATE Chat Document so chat spam NEVER contends with bidding transactions!
+  const getChatRef = useCallback((code) => {
+    return doc(fbDb, 'artifacts', APP_ID, 'public', 'data', 'auction_chats', code);
+  }, []);
+
+  // Local Mode BroadcastChannel
   useEffect(() => {
-    if (!roomCode) return undefined;
+    if (isCloud || typeof BroadcastChannel === 'undefined') return;
+    const bc = new BroadcastChannel(LOCAL_BC_NAME);
+    bcRef.current = bc;
+    bc.onmessage = (ev) => {
+      const { kind, code, payload } = ev.data || {};
+      if (code !== roomCode) return;
+      if (kind === 'room' && payload) setRoom(payload);
+      if (kind === 'chat' && payload) setMessages(payload);
+    };
+    return () => {
+      bc.close();
+      bcRef.current = null;
+    };
+  }, [isCloud, roomCode]);
 
-    if (fbEnabled && fbDb && fbUser) {
-      const ref = getRoomDocRef(roomCode);
-      if (!ref) return undefined;
-      const unsub = onSnapshot(
-        ref,
-        (snap) => {
-          if (snap.exists()) applyRemoteRoom(snap.data());
-        },
-        () => {}
-      );
-      return () => unsub();
-    }
-
+  const saveLocalRoom = useCallback((code, data) => {
     try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel(BC_CHANNEL_NAME);
-        bcRef.current = bc;
-        bc.onmessage = (ev) => {
-          if (ev.data && ev.data.roomCode === roomCode && ev.data.data) {
-            applyRemoteRoom(ev.data.data);
-          }
-        };
-        return () => {
-          bc.close();
-          bcRef.current = null;
-        };
-      }
-    } catch {
+      localStorage.setItem(`${LS_ROOM_PREFIX}${code}`, JSON.stringify(data));
+      bcRef.current?.postMessage({ kind: 'room', code, payload: data });
+    } catch (e) {
       // ignore
     }
-    return undefined;
-  }, [roomCode, fbUser, applyRemoteRoom]);
-
-  const buildRoomSetup = useCallback((lg, md, cfg) => {
-    const isMini = md === 'MINI_2027';
-    const r = LEAGUE_RULES[lg];
-    const templates = getTeamTemplates(lg);
-    const nameToId = PLAYER_ID_BY_LEAGUE_NAME[lg] || {};
-    const retainedAll = new Set();
-
-    const initialTeams = templates.map((t) => {
-      const retainedIds = isMini
-        ? (t.retainedNames || []).map((nm) => nameToId[nm]).filter(Boolean)
-        : [];
-      retainedIds.forEach((pid) => retainedAll.add(pid));
-      return {
-        id: t.id,
-        name: t.name,
-        short: t.short,
-        color: t.color,
-        accent: t.accent,
-        purseLakhs: isMini ? t.miniPurse : r.megaPurseLakhs,
-        rosterIds: retainedIds,
-        ownerUid: null,
-        ownerName: null,
-        isAi: cfg.fillAi
-      };
-    });
-
-    const setsMeta = getSetsMeta(lg);
-    const pool = ALL_PLAYERS_BY_LEAGUE[lg].filter((p) => {
-      if (retainedAll.has(p.id)) return false;
-      if (!cfg.includeUncapped && !p.capped) return false;
-      if (cfg.excludeNeverPlayed && !p.playedLeague) return false;
-      return true;
-    });
-
-    const builtQueueIds = [];
-    setsMeta.forEach((s) => {
-      const inSet = pool.filter((p) => p.setCode === s.code).map((p) => p.id);
-      const ordered = cfg.randomizeWithinSets ? fisherYatesShuffle(inSet) : inSet;
-      builtQueueIds.push(...ordered);
-    });
-
-    return { initialTeams, builtQueueIds };
+    setRoom(data);
   }, []);
 
-  const handleCreateRoom = async () => {
-    setJoinError('');
-    setBusyAction('CREATE');
-    const code = generateRoomCode();
-    const { initialTeams, builtQueueIds } = buildRoomSetup(league, mode, settings);
-    const welcomeMsg = {
-      id: `sys-${Date.now()}`,
-      type: 'system',
-      text: `Room ${code} created (${league} ${mode === 'MINI_2027' ? 'Mini 2027' : 'Mega Auction'}). Pick your franchise and chat below!`,
-      ts: Date.now()
-    };
+  const saveLocalChat = useCallback((code, list) => {
+    try {
+      localStorage.setItem(`${LS_CHAT_PREFIX}${code}`, JSON.stringify(list));
+      bcRef.current?.postMessage({ kind: 'chat', code, payload: list });
+    } catch (e) {
+      // ignore
+    }
+    setMessages(list);
+  }, []);
 
-    const payload = sanitizeForFirestore({
-      roomCode: code,
-      league,
-      mode,
-      hostUid: myUid,
-      screen: 'WAITING_ROOM',
-      settings,
-      teams: initialTeams,
-      queueIds: builtQueueIds,
-      currentIndex: 0,
-      lot: {
-        lotId: '',
-        lotVersion: 0,
-        playerId: '',
-        currentBid: null,
-        highestBidderId: null,
-        bidCount: 0,
-        passedTeamIds: [],
-        status: 'WAITING',
-        deadlineMs: null
-      },
-      paused: false,
-      soldLog: [],
-      unsoldIds: [],
-      chat: [welcomeMsg],
-      updatedAt: Date.now()
-    });
+  // 2. Real-time Room & Separate Chat Listeners (Guarded by user)
+  useEffect(() => {
+    if (!roomCode || !authReady || !user) return;
 
-    if (fbEnabled && fbDb && fbUser) {
-      const t0 = Date.now();
+    if (!isCloud) {
       try {
-        await setDoc(getRoomDocRef(code), payload);
-        setLatencyMs(Math.max(15, Date.now() - t0));
-      } catch (err) {
-        setJoinError(err?.message || 'Could not create cloud room.');
-        setBusyAction('');
-        return;
-      }
-    } else {
-      try {
-        const store = JSON.parse(safeGetStorage('rooms', '{}') || '{}');
-        store[code] = payload;
-        safeSetStorage('rooms', JSON.stringify(store));
-      } catch {
+        const r = localStorage.getItem(`${LS_ROOM_PREFIX}${roomCode}`);
+        if (r) setRoom(JSON.parse(r));
+        const c = localStorage.getItem(`${LS_CHAT_PREFIX}${roomCode}`);
+        if (c) setMessages(JSON.parse(c));
+      } catch (e) {
         // ignore
       }
+      return;
     }
 
-    setRoomCode(code);
-    setHostUid(myUid);
-    setTeams(initialTeams);
-    setQueueIds(builtQueueIds);
-    setCurrentIndex(0);
-    setSoldLog([]);
-    setUnsoldIds([]);
-    setMessages([welcomeMsg]);
-    setMyTeamId('');
-    setScreen('WAITING_ROOM');
-    setBusyAction('');
+    const unsubRoom = onSnapshot(
+      getRoomRef(roomCode),
+      (snap) => {
+        if (snap.exists()) {
+          setRoom(snap.data());
+          setSyncState('live');
+        } else {
+          showToast('Room closed or not found', 'error');
+          setRoomCode('');
+          setRoom(null);
+        }
+      },
+      (err) => {
+        console.error('Room snapshot error:', err);
+        setSyncState('error');
+      }
+    );
+
+    const unsubChat = onSnapshot(
+      getChatRef(roomCode),
+      (snap) => {
+        if (snap.exists()) {
+          setMessages(snap.data().messages || []);
+        } else {
+          setMessages([]);
+        }
+      },
+      (err) => {
+        console.error('Chat snapshot error:', err);
+      }
+    );
+
+    return () => {
+      unsubRoom();
+      unsubChat();
+    };
+  }, [roomCode, authReady, user, isCloud, getRoomRef, getChatRef, showToast]);
+
+  // 3. Smooth 100ms Local Countdown + Visibility Recovery (Zero Firestore tick writes)
+  useEffect(() => {
+    if (!room || (room.phase !== 'BIDDING' && room.phase !== 'TRANSITION') || room.paused) return;
+    const tick = () => setNowMs(Date.now());
+    tick();
+    const id = setInterval(tick, 100);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [room?.phase, room?.paused, room?.timerEndsAt]);
+
+  // Unread chat counter & auto-scroll
+  useEffect(() => {
+    if (messages.length > lastMsgCountRef.current) {
+      if (room?.phase !== 'LOBBY' && activeTab !== 'chat') {
+        setUnreadChat((u) => u + (messages.length - lastMsgCountRef.current));
+      } else {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+    lastMsgCountRef.current = messages.length;
+  }, [messages.length, activeTab, room?.phase]);
+
+  useEffect(() => {
+    if (activeTab === 'chat') {
+      setUnreadChat(0);
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeTab]);
+
+  // Sound cue on SOLD / UNSOLD feed updates
+  useEffect(() => {
+    const feed = room?.recentFeed || [];
+    if (feed.length > lastFeedCountRef.current) {
+      const latest = feed[feed.length - 1] || '';
+      if (latest.startsWith('SOLD|')) playAudioCue('sold', soundOn);
+      else if (latest.startsWith('UNSOLD|')) playAudioCue('unsold', soundOn);
+    }
+    lastFeedCountRef.current = feed.length;
+  }, [room?.recentFeed, soundOn]);
+
+  // Derived Room Entities
+  const baseModeCfg = room ? MODE_CONFIG[room.league] || MODE_CONFIG.IPL_MEGA : MODE_CONFIG[selectedMode];
+  const modeCfg = useMemo(() => {
+    if (!room?.settings) return baseModeCfg;
+    return {
+      ...baseModeCfg,
+      maxSquad: room.settings.maxSquad || baseModeCfg.maxSquad,
+      minSquad: room.settings.minSquad || baseModeCfg.minSquad,
+      maxOS: room.settings.maxOS || baseModeCfg.maxOS
+    };
+  }, [baseModeCfg, room?.settings]);
+  const isHost = Boolean(room && user && room.hostUid === user.uid);
+
+  const myTeamId = useMemo(() => {
+    if (!room || !user) return null;
+    const found = Object.entries(room.teams || {}).find(([, t]) => t.ownerUid === user.uid);
+    return found ? found[0] : null;
+  }, [room, user]);
+  const myTeam = myTeamId ? room?.teams?.[myTeamId] : null;
+
+  const currentPlayer = useMemo(() => {
+    if (!room?.playerOrder) return null;
+    const id = room.playerOrder[room.currentIndex];
+    return id ? PLAYER_MAP[id] || null : null;
+  }, [room?.playerOrder, room?.currentIndex]);
+
+  const nextPlayer = useMemo(() => {
+    if (!room?.playerOrder) return null;
+    const id = room.playerOrder[(room.currentIndex || 0) + 1];
+    return id ? PLAYER_MAP[id] || null : null;
+  }, [room?.playerOrder, room?.currentIndex]);
+
+  const remainingMs = useMemo(() => {
+    if (!room || room.paused) return room?.pausedRemainingMs || 0;
+    if (room.phase === 'BIDDING' || room.phase === 'TRANSITION') {
+      return Math.max(0, (room.timerEndsAt || 0) - nowMs);
+    }
+    return 0;
+  }, [room, nowMs]);
+
+  // Helper: count overseas players in a team's squadIds
+  const countTeamOS = useCallback((squadIds = []) => {
+    let os = 0;
+    for (let i = 0; i < squadIds.length; i++) {
+      const p = PLAYER_MAP[squadIds[i].id];
+      if (p?.isOS) os++;
+    }
+    return os;
+  }, []);
+
+  // ============================================================================
+  // HOST-ONLY AUTHORITATIVE STATE MACHINE (STRICT LOCK + FAIL-SAFE RETRY)
+  // ============================================================================
+  useEffect(() => {
+    if (!room || !isHost || room.paused) return;
+    if (room.phase !== 'BIDDING' && room.phase !== 'TRANSITION') return;
+    if (!room.timerEndsAt) return;
+
+    const overdueMs = nowMs - room.timerEndsAt;
+    if (overdueMs < 0) return;
+
+    const turnKey = `${room.currentIndex}_${room.phase}`;
+    const isFailSafe = overdueMs > 2500 && Date.now() - lastFailSafeTsRef.current > 2500;
+
+    if (isAdvancingRef.current) return;
+    if (lastTurnKeyRef.current === turnKey && !isFailSafe) return;
+
+    isAdvancingRef.current = true;
+    lastTurnKeyRef.current = turnKey;
+    if (isFailSafe) lastFailSafeTsRef.current = Date.now();
+
+    const runTransition = async () => {
+      try {
+        if (room.phase === 'BIDDING') {
+          const pId = room.playerOrder?.[room.currentIndex];
+          const player = PLAYER_MAP[pId];
+          if (!player) return;
+
+          const nextTeams = { ...(room.teams || {}) };
+          const nextUnsold = [...(room.unsoldIds || [])];
+          const nextFeed = [...(room.recentFeed || [])];
+          const winnerId = room.highBidderTeam;
+          const finalPrice = room.currentBid || player.basePrice;
+          let bannerText = '';
+
+          if (winnerId && nextTeams[winnerId]) {
+            const t = nextTeams[winnerId];
+            nextTeams[winnerId] = {
+              ...t,
+              purse: Math.max(0, t.purse - finalPrice),
+              squadIds: [...(t.squadIds || []), { id: player.id, price: finalPrice }]
+            };
+            bannerText = `SOLD|${player.name}|${winnerId}|${finalPrice}`;
+            nextFeed.push(bannerText);
+          } else {
+            if (!nextUnsold.includes(player.id)) nextUnsold.push(player.id);
+            bannerText = `UNSOLD|${player.name}||${player.basePrice}`;
+            nextFeed.push(bannerText);
+          }
+
+          const patch = {
+            phase: 'TRANSITION',
+            timerEndsAt: Date.now() + 1000, // Exact 1.0s transition gap
+            lastResult: bannerText,
+            teams: nextTeams,
+            unsoldIds: nextUnsold,
+            recentFeed: nextFeed.slice(-12)
+          };
+
+          if (!isCloud) {
+            saveLocalRoom(roomCode, { ...room, ...patch });
+          } else {
+            await updateDoc(getRoomRef(roomCode), patch);
+          }
+        } else if (room.phase === 'TRANSITION') {
+          const nextIdx = (room.currentIndex || 0) + 1;
+          const nextId = room.playerOrder?.[nextIdx];
+          const nextP = nextId ? PLAYER_MAP[nextId] : null;
+
+          const patch = nextP
+            ? {
+                phase: 'BIDDING',
+                currentIndex: nextIdx,
+                currentBid: nextP.basePrice,
+                highBidderTeam: null,
+                timerEndsAt: Date.now() + (room.timerDurationSec || 12) * 1000,
+                lastResult: ''
+              }
+            : {
+                phase: 'ENDED',
+                currentIndex: nextIdx,
+                highBidderTeam: null,
+                timerEndsAt: null,
+                lastResult: ''
+              };
+
+          if (!isCloud) {
+            saveLocalRoom(roomCode, { ...room, ...patch });
+          } else {
+            await updateDoc(getRoomRef(roomCode), patch);
+          }
+        }
+      } catch (err) {
+        console.error('Host transition error:', err);
+        lastTurnKeyRef.current = ''; // Allow fail-safe retry
+      } finally {
+        isAdvancingRef.current = false;
+      }
+    };
+
+    runTransition();
+  }, [room, isHost, nowMs, isCloud, roomCode, getRoomRef, saveLocalRoom]);
+
+  // ============================================================================
+  // HOST-ONLY AI BOTS FOR UNCLAIMED TEAMS (REALISTIC BIDDING ENGINE)
+  // ============================================================================
+  useEffect(() => {
+    if (!room || !isHost || room.phase !== 'BIDDING' || room.paused) return;
+    if (!room.settings?.aiBotsEnabled || !currentPlayer) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const unclaimed = Object.entries(room.teams || {}).filter(
+          ([tid, t]) => !t.ownerUid && tid !== room.highBidderTeam
+        );
+        if (!unclaimed.length) return;
+
+        const reqBid = room.highBidderTeam
+          ? room.currentBid + getOfficialIncrement(room.currentBid, modeCfg.currency)
+          : currentPlayer.basePrice;
+
+        // Score eligible AI teams based on player base price & remaining purse
+        const valuationCap = Math.round(
+          currentPlayer.basePrice * (currentPlayer.capped ? 4.5 : 3.2) +
+            (currentPlayer.setCode.startsWith('M') || currentPlayer.setCode.startsWith('PLAT') ? 600 : 120)
+        );
+        if (reqBid > valuationCap) return;
+
+        const eligible = unclaimed.filter(([, t]) => {
+          const sq = t.squadIds || [];
+          if (sq.length >= modeCfg.maxSquad) return false;
+          if (currentPlayer.isOS && countTeamOS(sq) >= modeCfg.maxOS) return false;
+          const neededAfter = Math.max(0, modeCfg.minSquad - (sq.length + 1));
+          const reserve = neededAfter * modeCfg.minBaseReserve;
+          return reqBid <= t.purse - reserve;
+        });
+
+        if (!eligible.length) return;
+        // Probability drops smoothly as bid approaches valuation cap
+        const bidChance = reqBid <= currentPlayer.basePrice * 1.5 ? 0.72 : 0.42;
+        if (Math.random() > bidChance) return;
+
+        const [botTeamId] = eligible[Math.floor(Math.random() * eligible.length)];
+        const patch = {
+          currentBid: reqBid,
+          highBidderTeam: botTeamId,
+          timerEndsAt: Date.now() + (room.timerDurationSec || 15) * 1000
+        };
+        if (!isCloud) {
+          saveLocalRoom(roomCode, { ...room, ...patch });
+        } else {
+          await updateDoc(getRoomRef(roomCode), patch);
+        }
+      } catch (e) {
+        // Ignore transient bot contention
+      }
+    }, 1500 + Math.floor(Math.random() * 900));
+
+    return () => clearTimeout(timer);
+  }, [
+    room?.phase,
+    room?.paused,
+    room?.currentIndex,
+    room?.currentBid,
+    room?.highBidderTeam,
+    room?.settings?.aiBotsEnabled,
+    isHost,
+    currentPlayer,
+    modeCfg,
+    countTeamOS,
+    isCloud,
+    roomCode,
+    getRoomRef,
+    saveLocalRoom
+  ]);
+
+  // ============================================================================
+  // CREATE ROOM / JOIN ROOM / TEAM PICK / HOST LOBBY SETTINGS / START
+  // ============================================================================
+  const saveDisplayName = (n) => {
+    setDisplayName(n);
+    try {
+      localStorage.setItem('ca_v2_name', n);
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const handleCreateRoom = async () => {
+    if (!user) return;
+    const cleanName = displayName.trim() || 'Manager';
+    saveDisplayName(cleanName);
+    setBusy(true);
+
+    const code = generateRoomCode();
+    const cfg = MODE_CONFIG[selectedMode];
+    const pool = getModePlayerPool(selectedMode, { excludeNeverPlayed, excludeUncapped });
+    if (!pool.length) {
+      showToast('No players match those filters!', 'error');
+      setBusy(false);
+      return;
+    }
+    const playerOrder = shuffleWithinSets(pool);
+    const effectivePurse = !selectedMode.includes('MINI') && customPurseLakhs ? customPurseLakhs : cfg.purseLakhs;
+
+    const teamsObj = {};
+    cfg.teams.forEach((t) => {
+      if (selectedMode === 'IPL_MINI') {
+        const ret = IPL_2027_RETENTIONS[t.id];
+        teamsObj[t.id] = {
+          purse: ret ? ret.purse : cfg.purseLakhs,
+          ownerUid: null,
+          ownerName: null,
+          squadIds: IPL_MINI_DATA.teamRetainedIds[t.id] || []
+        };
+      } else if (selectedMode === 'PSL_MINI') {
+        const ret = PSL_2027_RETENTIONS[t.id];
+        teamsObj[t.id] = {
+          purse: ret ? ret.purse : cfg.purseLakhs,
+          ownerUid: null,
+          ownerName: null,
+          squadIds: PSL_MINI_DATA.teamRetainedIds[t.id] || []
+        };
+      } else {
+        teamsObj[t.id] = {
+          purse: effectivePurse,
+          ownerUid: null,
+          ownerName: null,
+          squadIds: []
+        };
+      }
+    });
+
+    const newRoom = {
+      roomCode: code,
+      league: selectedMode,
+      hostUid: user.uid,
+      phase: 'LOBBY',
+      playerOrder,
+      currentIndex: 0,
+      currentBid: 0,
+      highBidderTeam: null,
+      timerEndsAt: null,
+      timerDurationSec,
+      settings: {
+        excludeNeverPlayed,
+        excludeUncapped,
+        maxSquad: maxSquadSetting,
+        minSquad: minSquadSetting,
+        maxOS: maxOSSetting,
+        acceleratedRound,
+        aiBotsEnabled,
+        customPurseLakhs: effectivePurse
+      },
+      teams: teamsObj,
+      unsoldIds: [],
+      recentFeed: [],
+      lastResult: '',
+      paused: false,
+      pausedRemainingMs: 0,
+      createdAt: Date.now()
+    };
+
+    const welcomeChat = [
+      {
+        id: `sys_${Date.now()}`,
+        sender: 'System',
+        team: '',
+        text: `${cleanName} created ${cfg.title} (${code}). Pick your franchise & chat here while waiting!`,
+        ts: Date.now()
+      }
+    ];
+
+    try {
+      if (isCloud) {
+        await setDoc(getRoomRef(code), newRoom);
+        await setDoc(getChatRef(code), { messages: welcomeChat });
+      } else {
+        saveLocalRoom(code, newRoom);
+        saveLocalChat(code, welcomeChat);
+      }
+      setRoomCode(code);
+      setRoom(newRoom);
+      setMessages(welcomeChat);
+      showToast(`Room ${code} ready!`);
+    } catch (err) {
+      console.error('Create room error:', err);
+      showToast('Could not create room. Check Firebase rules.', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleJoinRoom = async () => {
-    setJoinError('');
-    const code = normalizeRoomCode(joinCodeInput);
+    if (!user) return;
+    const cleanName = displayName.trim() || 'Manager';
+    const code = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (code.length < 4) {
-      setJoinError('Enter a valid 6-character Room Code.');
+      showToast('Enter a valid room code', 'error');
       return;
     }
-    setBusyAction('JOIN');
+    saveDisplayName(cleanName);
+    setBusy(true);
 
-    if (fbEnabled && fbDb && fbUser) {
-      const t0 = Date.now();
-      try {
-        const snap = await getDoc(getRoomDocRef(code));
-        setLatencyMs(Math.max(15, Date.now() - t0));
-        if (!snap.exists()) {
-          setJoinError(`Room "${code}" not found.`);
-          setBusyAction('');
+    try {
+      if (!isCloud) {
+        const raw = localStorage.getItem(`${LS_ROOM_PREFIX}${code}`);
+        if (!raw) {
+          showToast('Room not found in Local Mode', 'error');
           return;
         }
         setRoomCode(code);
-        applyRemoteRoom(snap.data());
-        setBusyAction('');
-      } catch (err) {
-        setJoinError(err?.message || 'Unable to join room.');
-        setBusyAction('');
+        setRoom(JSON.parse(raw));
+        const rawChat = localStorage.getItem(`${LS_CHAT_PREFIX}${code}`);
+        if (rawChat) setMessages(JSON.parse(rawChat));
+        showToast(`Joined ${code}`);
+        return;
       }
+
+      const snap = await getDoc(getRoomRef(code));
+      if (!snap.exists()) {
+        showToast('Room not found', 'error');
+        return;
+      }
+      setRoomCode(code);
+      setRoom(snap.data());
+      showToast(`Joined ${code}!`);
+    } catch (err) {
+      console.error('Join error:', err);
+      showToast('Failed to join room', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClaimTeam = async (teamId) => {
+    if (!room || !user) return;
+    const target = room.teams?.[teamId];
+    if (!target) return;
+    if (target.ownerUid && target.ownerUid !== user.uid) {
+      showToast('Team already claimed', 'error');
+      return;
+    }
+    const cleanName = displayName.trim() || 'Manager';
+
+    if (!isCloud) {
+      const nextTeams = { ...room.teams };
+      Object.keys(nextTeams).forEach((k) => {
+        if (nextTeams[k].ownerUid === user.uid) {
+          nextTeams[k] = { ...nextTeams[k], ownerUid: null, ownerName: null };
+        }
+      });
+      nextTeams[teamId] = { ...nextTeams[teamId], ownerUid: user.uid, ownerName: cleanName };
+      saveLocalRoom(roomCode, { ...room, teams: nextTeams });
       return;
     }
 
     try {
-      const store = JSON.parse(safeGetStorage('rooms', '{}') || '{}');
-      if (!store[code]) {
-        setJoinError(`Room "${code}" not found in Local Mode.`);
-        setBusyAction('');
+      await runTransaction(fbDb, async (tx) => {
+        const ref = getRoomRef(roomCode);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const nextTeams = { ...(data.teams || {}) };
+        if (nextTeams[teamId]?.ownerUid && nextTeams[teamId].ownerUid !== user.uid) {
+          throw new Error('Team already claimed');
+        }
+        Object.keys(nextTeams).forEach((k) => {
+          if (nextTeams[k].ownerUid === user.uid) {
+            nextTeams[k] = { ...nextTeams[k], ownerUid: null, ownerName: null };
+          }
+        });
+        nextTeams[teamId] = { ...nextTeams[teamId], ownerUid: user.uid, ownerName: cleanName };
+        tx.update(ref, { teams: nextTeams });
+      });
+    } catch (err) {
+      showToast(err?.message || 'Could not claim team', 'error');
+    }
+  };
+
+  // Host can update room settings live in the Waiting Room (Lobby) before starting
+  const handleUpdateLobbySettings = async (partial) => {
+    if (!room || !isHost || room.phase !== 'LOBBY') return;
+    const prevSettings = room.settings || {};
+    const nextSettings = { ...prevSettings, ...partial };
+    const nextTimer = partial.timerDurationSec || room.timerDurationSec || 15;
+
+    let nextOrder = room.playerOrder;
+    if ('excludeNeverPlayed' in partial || 'excludeUncapped' in partial) {
+      const filteredPool = getModePlayerPool(room.league, {
+        excludeNeverPlayed: nextSettings.excludeNeverPlayed,
+        excludeUncapped: nextSettings.excludeUncapped
+      });
+      if (!filteredPool.length) {
+        showToast('Filters would leave 0 players!', 'error');
         return;
       }
-      setRoomCode(code);
-      applyRemoteRoom(store[code]);
-      setBusyAction('');
-    } catch {
-      setJoinError('Unable to read local room.');
-      setBusyAction('');
+      nextOrder = shuffleWithinSets(filteredPool);
     }
-  };
 
-  const handlePickTeam = async (teamId) => {
-    const cleanName = displayName.trim() || 'Franchise Director';
-    const nextTeams = teams.map((t) => {
-      if (teamId && t.id === teamId) {
-        return { ...t, ownerUid: myUid, ownerName: cleanName, isAi: false };
-      }
-      if (t.ownerUid === myUid) {
-        return { ...t, ownerUid: null, ownerName: null, isAi: settings.fillAi };
-      }
-      return t;
-    });
-
-    setTeams(nextTeams);
-    setMyTeamId(teamId);
-
-    if (fbEnabled && fbDb && fbUser && roomCode) {
-      const ref = getRoomDocRef(roomCode);
-      try {
-        await runTransaction(fbDb, async (tx) => {
-          const snap = await tx.get(ref);
-          if (!snap.exists()) return;
-          const d = snap.data();
-          const current = Array.isArray(d.teams) ? d.teams : [];
-          if (teamId) {
-            const target = current.find((x) => x.id === teamId);
-            if (target && target.ownerUid && target.ownerUid !== myUid) {
-              throw new Error('Franchise already claimed.');
-            }
-          }
-          const updated = current.map((t) => {
-            if (teamId && t.id === teamId) return { ...t, ownerUid: myUid, ownerName: cleanName, isAi: false };
-            if (t.ownerUid === myUid) return { ...t, ownerUid: null, ownerName: null, isAi: Boolean(d.settings?.fillAi) };
-            return t;
-          });
-          tx.update(ref, sanitizeForFirestore({ teams: updated, updatedAt: Date.now() }));
-        });
-      } catch (err) {
-        showToast(err?.message || 'Franchise already taken.');
-      }
-    } else {
-      syncRoomPatch({ teams: nextTeams });
+    let nextTeams = room.teams;
+    if ('customPurseLakhs' in partial && !room.league.includes('MINI')) {
+      nextTeams = { ...room.teams };
+      Object.keys(nextTeams).forEach((tid) => {
+        nextTeams[tid] = { ...nextTeams[tid], purse: partial.customPurseLakhs };
+      });
     }
-  };
 
-  const createLotForIndex = useCallback((idx, qIds, timerSec) => {
-    const pid = qIds[idx];
-    if (!pid || !PLAYER_MAP[pid]) {
-      return {
-        lotId: `done-${Date.now()}`,
-        lotVersion: idx,
-        playerId: '',
-        currentBid: null,
-        highestBidderId: null,
-        bidCount: 0,
-        passedTeamIds: [],
-        status: 'COMPLETED',
-        deadlineMs: null
-      };
-    }
-    return {
-      lotId: `lot-${idx}-${pid}-${Date.now()}`,
-      lotVersion: idx + 1,
-      playerId: pid,
-      currentBid: null,
-      highestBidderId: null,
-      bidCount: 0,
-      passedTeamIds: [],
-      status: 'LIVE',
-      deadlineMs: Date.now() + timerSec * 1000
+    const patch = {
+      timerDurationSec: nextTimer,
+      settings: nextSettings,
+      playerOrder: nextOrder,
+      teams: nextTeams
     };
-  }, []);
 
-  const handleStartAuction = () => {
-    if (!isHost) return;
-    const { initialTeams, builtQueueIds } = buildRoomSetup(league, mode, settings);
-    const mergedTeams = initialTeams.map((t) => {
-      const existing = teams.find((x) => x.id === t.id);
-      if (existing && existing.ownerUid) {
-        return { ...t, ownerUid: existing.ownerUid, ownerName: existing.ownerName, isAi: false };
-      }
-      return { ...t, isAi: settings.fillAi };
-    });
+    if (!isCloud) {
+      saveLocalRoom(roomCode, { ...room, ...patch });
+    } else {
+      await updateDoc(getRoomRef(roomCode), patch);
+    }
+  };
 
-    const firstLot = createLotForIndex(0, builtQueueIds, settings.bidTimerSec);
-    const firstPlayer = PLAYER_MAP[firstLot.playerId];
-    const startMsg = {
-      id: `sys-start-${Date.now()}`,
-      type: 'system',
-      text: `Auction Live! Opening Set ${firstPlayer?.setCode || 'M1'} — ${builtQueueIds.length} players in pool.`,
+  const handleStartAuction = async () => {
+    if (!room || !isHost || room.phase !== 'LOBBY') return;
+    const firstId = room.playerOrder?.[0];
+    const firstP = PLAYER_MAP[firstId];
+    if (!firstP) return;
+
+    const patch = {
+      phase: 'BIDDING',
+      currentIndex: 0,
+      currentBid: firstP.basePrice,
+      highBidderTeam: null,
+      timerEndsAt: Date.now() + (room.timerDurationSec || 12) * 1000,
+      paused: false,
+      pausedRemainingMs: 0,
+      lastResult: ''
+    };
+    lastTurnKeyRef.current = '';
+    if (!isCloud) {
+      saveLocalRoom(roomCode, { ...room, ...patch });
+    } else {
+      await updateDoc(getRoomRef(roomCode), patch);
+    }
+  };
+
+  const handleTogglePause = async () => {
+    if (!room || !isHost || room.phase !== 'BIDDING') return;
+    const patch = room.paused
+      ? {
+          paused: false,
+          timerEndsAt: Date.now() + Math.max(3000, room.pausedRemainingMs || 5000),
+          pausedRemainingMs: 0
+        }
+      : {
+          paused: true,
+          pausedRemainingMs: Math.max(1000, (room.timerEndsAt || Date.now()) - Date.now())
+        };
+    if (!isCloud) {
+      saveLocalRoom(roomCode, { ...room, ...patch });
+    } else {
+      await updateDoc(getRoomRef(roomCode), patch);
+    }
+  };
+
+  const handleStartAccelerated = async () => {
+    if (!room || !isHost || room.phase !== 'ENDED' || !(room.unsoldIds || []).length) return;
+    const nextOrder = [...room.unsoldIds];
+    const firstP = PLAYER_MAP[nextOrder[0]];
+    if (!firstP) return;
+    const patch = {
+      phase: 'BIDDING',
+      playerOrder: nextOrder,
+      currentIndex: 0,
+      unsoldIds: [],
+      currentBid: firstP.basePrice,
+      highBidderTeam: null,
+      timerEndsAt: Date.now() + (room.timerDurationSec || 12) * 1000,
+      paused: false,
+      lastResult: ''
+    };
+    lastTurnKeyRef.current = '';
+    if (!isCloud) {
+      saveLocalRoom(roomCode, { ...room, ...patch });
+    } else {
+      await updateDoc(getRoomRef(roomCode), patch);
+    }
+  };
+
+  // ============================================================================
+  // ATOMIC BIDDING (runTransaction + MINIMUM SQUAD RESERVE CHECK)
+  // ============================================================================
+  const nextBidLakhs = useMemo(() => {
+    if (!room || !currentPlayer) return 0;
+    if (!room.highBidderTeam) return currentPlayer.basePrice;
+    return room.currentBid + getOfficialIncrement(room.currentBid, modeCfg.currency);
+  }, [room, currentPlayer, modeCfg.currency]);
+
+  const handlePlaceBid = async () => {
+    if (!room || room.phase !== 'BIDDING' || room.paused || !myTeamId || !currentPlayer || biddingBusy) return;
+    if (room.highBidderTeam === myTeamId) return;
+
+    const mySquad = myTeam?.squadIds || [];
+    if (mySquad.length >= modeCfg.maxSquad) {
+      showToast(`Squad full (${modeCfg.maxSquad} max)`, 'error');
+      return;
+    }
+    if (currentPlayer.isOS && countTeamOS(mySquad) >= modeCfg.maxOS) {
+      showToast(`Overseas limit (${modeCfg.maxOS}) reached`, 'error');
+      return;
+    }
+
+    // Reserve minimum base price for remaining mandatory slots up to minSquad
+    const slotsNeededAfterThis = Math.max(0, modeCfg.minSquad - (mySquad.length + 1));
+    const minReserve = slotsNeededAfterThis * modeCfg.minBaseReserve;
+    const maxAllowedBid = (myTeam?.purse || 0) - minReserve;
+
+    if (nextBidLakhs > maxAllowedBid) {
+      showToast(
+        `Max bid ${formatLakhs(Math.max(0, maxAllowedBid), modeCfg.currency)} (must keep reserve for ${modeCfg.minSquad} players)`,
+        'error'
+      );
+      return;
+    }
+
+    setBiddingBusy(true);
+    playAudioCue('bid', soundOn);
+
+    if (!isCloud) {
+      const updated = {
+        ...room,
+        currentBid: nextBidLakhs,
+        highBidderTeam: myTeamId,
+        timerEndsAt: Date.now() + (room.timerDurationSec || 12) * 1000
+      };
+      saveLocalRoom(roomCode, updated);
+      setBiddingBusy(false);
+      return;
+    }
+
+    try {
+      await runTransaction(fbDb, async (tx) => {
+        const ref = getRoomRef(roomCode);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error('Room missing');
+        const data = snap.data();
+        if (data.phase !== 'BIDDING' || data.paused) throw new Error('Bidding closed');
+        const p = PLAYER_MAP[data.playerOrder?.[data.currentIndex]];
+        if (!p || p.id !== currentPlayer.id) throw new Error('Lot moved on');
+        if (data.highBidderTeam === myTeamId) throw new Error('Already highest bidder');
+
+        const team = data.teams?.[myTeamId];
+        if (!team || team.ownerUid !== user.uid) throw new Error('Not team owner');
+        const sq = team.squadIds || [];
+        if (sq.length >= modeCfg.maxSquad) throw new Error('Squad full');
+        if (p.isOS && countTeamOS(sq) >= modeCfg.maxOS) throw new Error('Overseas limit reached');
+
+        const reqBid = data.highBidderTeam
+          ? data.currentBid + getOfficialIncrement(data.currentBid, modeCfg.currency)
+          : p.basePrice;
+
+        const neededAfter = Math.max(0, modeCfg.minSquad - (sq.length + 1));
+        const reserve = neededAfter * modeCfg.minBaseReserve;
+        if (reqBid > team.purse - reserve) throw new Error('Insufficient purse (reserve required)');
+
+        tx.update(ref, {
+          currentBid: reqBid,
+          highBidderTeam: myTeamId,
+          timerEndsAt: Date.now() + (data.timerDurationSec || 12) * 1000
+        });
+      });
+    } catch (err) {
+      if (err?.message) showToast(err.message, 'error');
+    } finally {
+      setBiddingBusy(false);
+    }
+  };
+
+  // ============================================================================
+  // SEPARATE LIVE CHAT (WORKS IN BOTH LOBBY & LIVE AUCTION — ZERO BID LAG)
+  // ============================================================================
+  const handleSendChat = async (e) => {
+    e?.preventDefault();
+    const text = chatText.trim();
+    if (!text || !roomCode) return;
+    setChatText('');
+
+    const newMsg = {
+      id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sender: displayName.trim() || 'Manager',
+      team: myTeamId || '',
+      text: text.slice(0, 160),
       ts: Date.now()
     };
-    const nextChat = [...messages, startMsg];
 
-    setTeams(mergedTeams);
-    setQueueIds(builtQueueIds);
-    setCurrentIndex(0);
-    setLot(firstLot);
-    setPaused(false);
-    setMessages(nextChat);
-    setScreen('AUCTION');
-    syncRoomPatch({
-      screen: 'AUCTION',
-      teams: mergedTeams,
-      queueIds: builtQueueIds,
-      currentIndex: 0,
-      lot: firstLot,
-      paused: false,
-      chat: nextChat
-    });
-  };
+    const nextList = [...messages, newMsg].slice(-50);
 
-  const handleSendChat = useCallback(
-    (text) => {
-      const msg = {
-        id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        type: 'chat',
-        sender: displayName.trim() || 'Franchise Director',
-        teamId: myTeamId || null,
-        text,
-        ts: Date.now()
-      };
-      setMessages((prev) => {
-        const next = [...prev, msg].slice(-180);
-        syncRoomPatch({ chat: next });
-        return next;
-      });
-    },
-    [displayName, myTeamId, syncRoomPatch]
-  );
-
-  const submitBid = useCallback(
-    ({ expectedLotId, expectedLotVersion, teamId, amountLakhs, isAi = false }) => {
-      if (!lot || lot.status !== 'LIVE') return false;
-      if (lot.lotId !== expectedLotId || lot.lotVersion !== expectedLotVersion) return false;
-
-      const now = Date.now();
-      if (lot.deadlineMs && now > lot.deadlineMs + 600) return false;
-
-      const team = teams.find((t) => t.id === teamId) || null;
-      const check = validateBid(team, currentPlayer, lot, amountLakhs, league);
-      if (!check.ok) {
-        if (!isAi) showToast(check.reason);
-        return false;
-      }
-
-      if (soundOn) sfx.bid();
-      const nextLot = {
-        ...lot,
-        currentBid: amountLakhs,
-        highestBidderId: teamId,
-        bidCount: lot.bidCount + 1,
-        deadlineMs: now + settings.bidTimerSec * 1000
-      };
-      const bidMsg = {
-        id: `bid-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        type: 'bid',
-        lotId: lot.lotId,
-        teamId: team.id,
-        teamShort: team.short,
-        amountLakhs,
-        ts: now
-      };
-
-      setLot(nextLot);
-      setMessages((prev) => appendBidWithWindow(prev, bidMsg));
-
-      if (fbEnabled && fbDb && fbUser && roomCode) {
-        const ref = getRoomDocRef(roomCode);
-        if (ref) {
-          const t0 = Date.now();
-          let slowTimer = null;
-          if (!isAi) slowTimer = setTimeout(() => setSyncingBid(true), 400);
-          runTransaction(fbDb, async (tx) => {
-            const snap = await tx.get(ref);
-            if (!snap.exists()) return;
-            const d = snap.data();
-            if (!d.lot || d.lot.lotId !== expectedLotId || d.lot.lotVersion !== expectedLotVersion || d.lot.status !== 'LIVE') {
-              return;
-            }
-            if (d.lot.currentBid !== null && amountLakhs <= d.lot.currentBid) return;
-            const updatedChat = appendBidWithWindow(d.chat || [], bidMsg);
-            tx.update(ref, sanitizeForFirestore({ lot: nextLot, chat: updatedChat, updatedAt: Date.now() }));
-          })
-            .then(() => setLatencyMs(Math.max(15, Date.now() - t0)))
-            .catch(() => {})
-            .finally(() => {
-              if (slowTimer) clearTimeout(slowTimer);
-              if (!isAi) setSyncingBid(false);
-            });
-        }
-      } else {
-        setMessages((prev) => {
-          syncRoomPatch({ lot: nextLot, chat: prev });
-          return prev;
-        });
-      }
-      return true;
-    },
-    [lot, teams, currentPlayer, league, soundOn, settings.bidTimerSec, fbUser, roomCode, syncRoomPatch, showToast]
-  );
-
-  // Settle Lot -> Permanent SOLD card in Feed -> Clear 11px bids -> Exact 1000ms gap
-  const settleLot = useCallback(() => {
-    if (!lot || lot.status !== 'LIVE' || !currentPlayer) return;
-    const now = Date.now();
-    let nextTeams = teams;
-    let nextSoldLog = soldLog;
-    let nextUnsoldIds = unsoldIds;
-    let soldFeedMsg = null;
-
-    if (lot.highestBidderId && lot.currentBid !== null) {
-      if (soundOn) sfx.sold();
-      const winningTeam = teams.find((t) => t.id === lot.highestBidderId);
-      nextTeams = teams.map((t) =>
-        t.id === lot.highestBidderId
-          ? {
-              ...t,
-              purseLakhs: Math.max(0, t.purseLakhs - lot.currentBid),
-              rosterIds: [...(t.rosterIds || []), currentPlayer.id]
-            }
-          : t
-      );
-      nextSoldLog = [
-        ...soldLog,
-        { playerId: currentPlayer.id, teamId: lot.highestBidderId, priceLakhs: lot.currentBid, ts: now }
-      ];
-      soldFeedMsg = {
-        id: `sold-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        type: 'sold',
-        playerId: currentPlayer.id,
-        playerName: currentPlayer.name,
-        teamId: lot.highestBidderId,
-        teamShort: winningTeam?.short || lot.highestBidderId,
-        teamName: winningTeam?.name || winningTeam?.short || lot.highestBidderId,
-        priceLakhs: lot.currentBid,
-        ts: now
-      };
-    } else {
-      if (soundOn) sfx.unsold();
-      nextUnsoldIds = [...unsoldIds, currentPlayer.id];
+    if (!isCloud) {
+      saveLocalChat(roomCode, nextList);
+      return;
     }
 
-    const cleanedChat = messages.filter((m) => m.type !== 'bid');
-    if (soldFeedMsg) cleanedChat.push(soldFeedMsg);
-    const nextChat = cleanedChat.slice(-180);
+    try {
+      await setDoc(getChatRef(roomCode), { messages: nextList });
+    } catch (err) {
+      showToast('Chat failed to send', 'error');
+    }
+  };
 
-    const transitionLot = {
-      lotId: `gap-${now}`,
-      lotVersion: lot.lotVersion + 1,
-      playerId: '',
-      currentBid: null,
-      highestBidderId: null,
-      bidCount: 0,
-      passedTeamIds: [],
-      status: 'TRANSITION',
-      deadlineMs: null
-    };
-
-    setTeams(nextTeams);
-    setSoldLog(nextSoldLog);
-    setUnsoldIds(nextUnsoldIds);
-    setLot(transitionLot);
-    setMessages(nextChat);
-
-    syncRoomPatch({
-      teams: nextTeams,
-      soldLog: nextSoldLog,
-      unsoldIds: nextUnsoldIds,
-      lot: transitionLot,
-      chat: nextChat
-    });
-
-    if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
-    const nextIdx = currentIndex + 1;
-    transitionTimerRef.current = setTimeout(() => {
-      const nextLot = createLotForIndex(nextIdx, queueIds, settings.bidTimerSec);
-      setCurrentIndex(nextIdx);
-      setLot(nextLot);
-      syncRoomPatch({
-        currentIndex: nextIdx,
-        lot: nextLot
-      });
-    }, 1000);
-  }, [
-    lot,
-    currentPlayer,
-    teams,
-    soldLog,
-    unsoldIds,
-    soundOn,
-    currentIndex,
-    queueIds,
-    settings.bidTimerSec,
-    messages,
-    createLotForIndex,
-    syncRoomPatch
-  ]);
-
-  useEffect(() => {
-    return () => {
-      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
-    };
-  }, []);
-
-  const handlePass = useCallback(() => {
-    if (!myTeamId || !lot || lot.status !== 'LIVE') return;
-    if (lot.highestBidderId === myTeamId) return;
-    if ((lot.passedTeamIds || []).includes(myTeamId)) return;
-
-    const nextLot = { ...lot, passedTeamIds: [...(lot.passedTeamIds || []), myTeamId] };
-    setLot(nextLot);
-    syncRoomPatch({ lot: nextLot });
-    showToast('Passed on this player');
-  }, [myTeamId, lot, syncRoomPatch, showToast]);
-
-  useEffect(() => {
-    stateRef.current = {
-      screen,
-      isHost,
-      paused,
-      lot,
-      currentPlayer,
-      teams,
-      league,
-      settings,
-      nextBidLakhs,
-      submitBid,
-      settleLot
-    };
-  }, [screen, isHost, paused, lot, currentPlayer, teams, league, settings, nextBidLakhs, submitBid, settleLot]);
-
-  useEffect(() => {
-    const cadence = settings.bidTimerSec <= 6 ? 380 : 680;
-    const id = setInterval(() => {
-      const s = stateRef.current;
-      if (s.screen !== 'AUCTION' || !s.isHost || s.paused) return;
-      if (!s.lot || s.lot.status !== 'LIVE' || !s.currentPlayer) return;
-
-      const now = Date.now();
-      if (s.lot.deadlineMs && now > s.lot.deadlineMs + 600) {
-        s.settleLot();
+  // Grouped sets for read-only Sets & Pool Modal
+  const groupedSets = useMemo(() => {
+    if (!room?.playerOrder) return [];
+    const map = new Map();
+    const q = poolSearch.trim().toLowerCase();
+    room.playerOrder.forEach((id, idx) => {
+      const p = PLAYER_MAP[id];
+      if (!p) return;
+      if (
+        q &&
+        !p.name.toLowerCase().includes(q) &&
+        !p.setCode.toLowerCase().includes(q) &&
+        !p.role.toLowerCase().includes(q)
+      ) {
         return;
       }
+      if (!map.has(p.setCode)) map.set(p.setCode, { code: p.setCode, name: p.setName, players: [] });
+      map.get(p.setCode).players.push({ ...p, idx });
+    });
+    return Array.from(map.values());
+  }, [room?.playerOrder, poolSearch]);
 
-      if (!s.settings.fillAi) return;
-      const aiTeams = s.teams.filter((t) => t.isAi && !t.ownerUid && t.id !== s.lot.highestBidderId);
-      if (aiTeams.length === 0) return;
-
-      const candidates = aiTeams.filter((t) => {
-        const check = validateBid(t, s.currentPlayer, s.lot, s.nextBidLakhs, s.league);
-        if (!check.ok) return false;
-        const hash = (t.id.charCodeAt(0) + s.currentPlayer.id.charCodeAt(s.currentPlayer.id.length - 1)) % 26;
-        const cap = Math.round((s.currentPlayer._aiCap || s.currentPlayer.baseLakhs) * (0.88 + hash / 100));
-        return s.nextBidLakhs <= cap;
+  // Sold lookup map for Sets & Pool modal
+  const soldLookup = useMemo(() => {
+    const out = {};
+    if (!room?.teams) return out;
+    Object.entries(room.teams).forEach(([tid, t]) => {
+      (t.squadIds || []).forEach((s) => {
+        if (!s.retained) out[s.id] = { teamId: tid, price: s.price };
       });
+    });
+    return out;
+  }, [room?.teams]);
 
-      if (candidates.length > 0 && Math.random() < (s.lot.currentBid === null ? 0.78 : 0.62)) {
-        const picker = candidates[Math.floor(Math.random() * candidates.length)];
-        s.submitBid({
-          expectedLotId: s.lot.lotId,
-          expectedLotVersion: s.lot.lotVersion,
-          teamId: picker.id,
-          amountLakhs: s.nextBidLakhs,
-          isAi: true
-        });
-      }
-    }, cadence);
-    return () => clearInterval(id);
-  }, [settings.bidTimerSec]);
-
-  // ============================================================================
-  // RENDER: 1. HOME SCREEN
-  // ============================================================================
-  if (screen === 'HOME') {
+  const StatusPill = () => {
+    if (syncState === 'local') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+          <WifiOff className="w-3 h-3" /> Local Mode
+        </span>
+      );
+    }
+    if (syncState === 'error') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-300 border border-red-500/30">
+          <AlertTriangle className="w-3 h-3" /> Reconnecting
+        </span>
+      );
+    }
     return (
-      <div className="min-h-screen bg-[#070b14] text-slate-100 flex items-center justify-center p-4 font-sans">
-        <div className="max-w-lg w-full bg-[#0e1525] border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl">
-          <div className="flex items-center justify-between gap-2">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+        <Wifi className="w-3 h-3" /> Cloud Live
+      </span>
+    );
+  };
+
+  // ============================================================================
+  // VIEW 1: HOME / 4-MODE SELECTOR & JOIN ROOM
+  // ============================================================================
+  if (!room) {
+    return (
+      <div
+        className="w-full bg-gradient-to-br from-slate-950 via-[#091124] to-slate-950 text-white flex flex-col items-center justify-center p-3 sm:p-5 overflow-y-auto"
+        style={{ minHeight: 'var(--app-h, 100vh)' }}
+      >
+        <div className="w-full max-w-xl space-y-4">
+          {/* Header */}
+          <div className="text-center space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-black uppercase tracking-widest">
+              <Sparkles className="w-3.5 h-3.5" /> Official Broadcast Engine
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-yellow-400 to-orange-400 bg-clip-text text-transparent">
+              LEAGUES AUCTION 2027
+            </h1>
+            <div className="flex items-center justify-center gap-2">
+              <StatusPill />
+              <span className="text-[11px] text-slate-400">IPL &amp; PSL · Mega &amp; Mini Auctions</span>
+            </div>
+          </div>
+
+          {/* Main Setup Card */}
+          <div className="bg-slate-900/90 backdrop-blur border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4">
+            {/* Manager Name */}
             <div>
-              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">IPL &amp; PSL Live Auction</h1>
-              <p className="text-xs text-slate-400">Official Broadcast Studio · Real-Time Multiplayer</p>
-            </div>
-            <span
-              className={`px-2.5 py-1 rounded-lg border text-[10px] font-black shrink-0 ${
-                !authReady
-                  ? 'bg-amber-400/10 border-amber-400/40 text-amber-300'
-                  : fbEnabled && fbUser
-                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                  : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-              }`}
-            >
-              {!authReady ? 'Connecting...' : fbEnabled && fbUser ? `Cloud Live${latencyMs ? ` · ${latencyMs}ms` : ''}` : 'Local Mode'}
-            </span>
-          </div>
-
-          {deepLinkBanner ? (
-            <div className="bg-emerald-500/10 border border-emerald-400/40 rounded-xl px-3 py-2 text-xs text-emerald-300 font-semibold">
-              Room code auto-filled from invite link. Enter your name and tap Join!
-            </div>
-          ) : null}
-
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Manager Name</label>
-            <input
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              maxLength={24}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            {['IPL', 'PSL'].map((lg) => (
-              <button
-                key={lg}
-                type="button"
-                onClick={() => setLeague(lg)}
-                className={`py-2.5 rounded-xl font-black text-sm border transition ${
-                  league === lg
-                    ? 'bg-amber-400 text-slate-950 border-amber-300'
-                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                {lg} ({lg === 'IPL' ? '10 Teams' : '8 Teams'})
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { id: 'MEGA', label: 'Mega Auction', sub: league === 'IPL' ? '₹130 Cr · All 10 Teams' : 'PKR 50 Cr · All 8 Teams' },
-              { id: 'MINI_2027', label: 'Mini 2027', sub: league === 'IPL' ? '2027 Retained Squads' : 'PSL 2027 Retentions' }
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                className={`p-2.5 rounded-xl border text-left transition ${
-                  mode === m.id ? 'bg-slate-800 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'
-                }`}
-              >
-                <div className="font-black text-xs">{m.label}</div>
-                <div className="text-[10px] text-slate-400">{m.sub}</div>
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            disabled={!authReady || busyAction === 'CREATE'}
-            onClick={handleCreateRoom}
-            className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-black text-sm"
-          >
-            {busyAction === 'CREATE' ? 'Creating Room...' : 'Create Room'}
-          </button>
-
-          <div className="pt-2 border-t border-slate-800 space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Or Join Room</div>
-            <div className="flex gap-2">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                Your Manager Name
+              </label>
               <input
                 type="text"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
-                placeholder="6-CHAR CODE"
-                maxLength={8}
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-mono font-black tracking-widest text-white uppercase focus:outline-none focus:border-amber-400"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Enter your name..."
+                maxLength={20}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-amber-400"
               />
-              <button
-                type="button"
-                disabled={!authReady || busyAction === 'JOIN'}
-                onClick={handleJoinRoom}
-                className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-black text-sm shrink-0"
-              >
-                {busyAction === 'JOIN' ? 'Joining...' : 'Join'}
-              </button>
             </div>
-            {joinError ? <div className="text-xs text-rose-400 font-semibold">{joinError}</div> : null}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
-  // ============================================================================
-  // RENDER: 2. WAITING ROOM
-  // ============================================================================
-  if (screen === 'WAITING_ROOM') {
-    const humanCount = teams.filter((t) => Boolean(t.ownerUid)).length;
-    return (
-      <div className="bg-[#070b14] text-slate-100 flex flex-col overflow-hidden font-sans" style={{ height: 'var(--app-h, 100dvh)' }}>
-        <header className="px-3 sm:px-5 py-2.5 bg-[#0b111e] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <span className="font-black text-sm sm:text-base text-white">{league} Waiting Room</span>
-            <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-400/40 font-mono text-xs font-black text-amber-400">
-              {roomCode}
-            </span>
-            <span className="text-[11px] text-slate-400">
-              {humanCount}/{teams.length} Human
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setInviteModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-amber-500 text-white text-xs font-black"
-            >
-              Invite Friends
-            </button>
-            {isHost ? (
-              <button
-                type="button"
-                onClick={handleStartAuction}
-                className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black"
-              >
-                Start Auction
-              </button>
-            ) : (
-              <span className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300">
-                Waiting for Host...
-              </span>
-            )}
-          </div>
-        </header>
-
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 overflow-hidden">
-          <div className="lg:col-span-7 flex flex-col min-h-0 overflow-y-auto space-y-3 pr-0.5">
-            <div className="bg-[#0e1525] border border-slate-800 rounded-xl p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                  Select Franchise ({teams.length} Teams)
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => handlePickTeam('')}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black border ${
-                    !myTeamId ? 'bg-sky-500/20 border-sky-400 text-sky-300' : 'bg-slate-900 border-slate-700 text-slate-400'
-                  }`}
-                >
-                  Spectate
-                </button>
-              </div>
-              <div className={`grid gap-2 ${league === 'PSL' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-5'}`}>
-                {teams.map((t) => {
-                  const takenByOther = t.ownerUid && t.ownerUid !== myUid;
-                  const mine = t.ownerUid === myUid;
+            {/* UNMISSABLE 4-MODE SELECTOR */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                Choose Auction Mode (Mega or 2027 Mini)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {Object.values(MODE_CONFIG).map((m) => {
+                  const active = selectedMode === m.id;
+                  const isMini = m.id.includes('MINI');
                   return (
                     <button
-                      key={t.id}
+                      key={m.id}
                       type="button"
-                      disabled={Boolean(takenByOther)}
-                      onClick={() => handlePickTeam(t.id)}
-                      className={`p-2 rounded-xl border text-left transition ${
-                        mine
-                          ? 'bg-amber-400/15 border-amber-400'
-                          : takenByOther
-                          ? 'bg-slate-950/60 border-slate-800 opacity-60 cursor-not-allowed'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-500'
+                      onClick={() => setSelectedMode(m.id)}
+                      className={`p-3 rounded-xl border text-left transition-all relative ${
+                        active
+                          ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50 text-white shadow-lg'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <TeamCrest team={t} size={26} />
-                        <div className="min-w-0">
-                          <div className="font-black text-xs text-white truncate">{t.short}</div>
-                          <div className="text-[10px] font-mono text-amber-300">{fmtLakhs(t.purseLakhs, league)}</div>
-                        </div>
+                      <div className="flex items-center justify-between gap-2 mb-0.5">
+                        <span className="font-black text-sm">{m.title}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                            isMini
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          }`}
+                        >
+                          {m.badge}
+                        </span>
                       </div>
-                      <div className="mt-1 text-[10px] truncate text-slate-400">
-                        {mine ? 'You' : takenByOther ? t.ownerName : settings.fillAi ? 'AI Fill' : 'Open'}
-                      </div>
+                      <div className="text-[11px] text-slate-400 leading-snug">{m.desc}</div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {isHost ? (
-              <div className="bg-[#0e1525] border border-slate-800 rounded-xl p-3 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-black uppercase tracking-wider text-slate-300">Host Settings</h2>
-                  <button type="button" onClick={() => setSetsModalOpen(true)} className="text-[11px] font-bold text-sky-400 hover:underline">
-                    Sets &amp; Pool ({queueIds.length})
+            {/* COLLAPSIBLE HOST AUCTION SETTINGS & PLAYER FILTERS */}
+            <div className="bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedSettings((v) => !v)}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-black text-amber-300 hover:bg-slate-900/60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5" /> Auction Settings &amp; Filters
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                    {previewPoolCount} players in pool
+                  </span>
+                  {showAdvancedSettings ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+              </button>
+
+              {showAdvancedSettings && (
+                <div className="p-3.5 pt-2 border-t border-slate-800 space-y-3 text-xs">
+                  {/* Bid Timer: 5s to 60s */}
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Bid Timer</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[5, 10, 15, 20, 30, 45, 60].map((sec) => (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => setTimerDurationSec(sec)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-black border transition-all ${
+                            timerDurationSec === sec
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {sec}s
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Player Pool Filters */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span className="font-bold text-[11px] text-slate-200">
+                        Exclude players who never played {MODE_CONFIG[selectedMode].league}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={excludeNeverPlayed}
+                        onChange={(e) => setExcludeNeverPlayed(e.target.checked)}
+                        className="accent-amber-400 w-4 h-4 shrink-0"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span className="font-bold text-[11px] text-slate-200">Exclude Uncapped Players</span>
+                      <input
+                        type="checkbox"
+                        checked={excludeUncapped}
+                        onChange={(e) => setExcludeUncapped(e.target.checked)}
+                        className="accent-amber-400 w-4 h-4 shrink-0"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Starting Purse Override (Mega Only) */}
+                  {!selectedMode.includes('MINI') && (
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400 mb-1.5">
+                        Starting Purse Override
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(MODE_CONFIG[selectedMode].currency === 'PKR'
+                          ? [3500, 4500, 6000, 8000]
+                          : [10000, 12000, 15000, 20000]
+                        ).map((amt) => {
+                          const active = (customPurseLakhs || MODE_CONFIG[selectedMode].purseLakhs) === amt;
+                          return (
+                            <button
+                              key={amt}
+                              type="button"
+                              onClick={() => setCustomPurseLakhs(amt)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border ${
+                                active
+                                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                  : 'bg-slate-900 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {formatLakhs(amt, MODE_CONFIG[selectedMode].currency)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Squad Limits */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Max Squad</div>
+                      <select
+                        value={maxSquadSetting}
+                        onChange={(e) => setMaxSquadSetting(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-white"
+                      >
+                        {[18, 20, 22, 25].map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Min Squad</div>
+                      <select
+                        value={minSquadSetting}
+                        onChange={(e) => setMinSquadSetting(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-white"
+                      >
+                        {[11, 15, 18].map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400 mb-1">Max OS</div>
+                      <select
+                        value={maxOSSetting}
+                        onChange={(e) => setMaxOSSetting(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-white"
+                      >
+                        {[4, 6, 7, 8].map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* AI Bots, Accelerated Round & Sound */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span className="font-bold text-[11px] flex items-center gap-1 text-slate-200">
+                        <Bot className="w-3.5 h-3.5 text-sky-400" /> AI Bots
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={aiBotsEnabled}
+                        onChange={(e) => setAiBotsEnabled(e.target.checked)}
+                        className="accent-sky-400 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span className="font-bold text-[11px] text-slate-200">Accelerated Rd</span>
+                      <input
+                        type="checkbox"
+                        checked={acceleratedRound}
+                        onChange={(e) => setAcceleratedRound(e.target.checked)}
+                        className="accent-amber-400 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer">
+                      <span className="font-bold text-[11px] text-slate-200">Sound FX</span>
+                      <input
+                        type="checkbox"
+                        checked={soundOn}
+                        onChange={(e) => setSoundOn(e.target.checked)}
+                        className="accent-emerald-400 w-4 h-4"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Create Room Button */}
+            <button
+              type="button"
+              disabled={!authReady || busy}
+              onClick={handleCreateRoom}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/20 disabled:opacity-50 flex items-center justify-center gap-2 transition-transform active:scale-[0.99]"
+            >
+              <Gavel className="w-4 h-4" />
+              {busy ? 'Creating Room...' : `Create ${MODE_CONFIG[selectedMode].title}`}
+            </button>
+
+            {/* Join Existing Room */}
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-slate-800" />
+              <span className="flex-shrink mx-3 text-[10px] font-bold uppercase text-slate-500">
+                Or Join Friend&apos;s Room
+              </span>
+              <div className="flex-grow border-t border-slate-800" />
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                placeholder="6-LETTER CODE"
+                maxLength={8}
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono font-bold tracking-widest text-sm uppercase focus:outline-none focus:border-sky-400"
+              />
+              <button
+                type="button"
+                disabled={!authReady || busy}
+                onClick={handleJoinRoom}
+                className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm disabled:opacity-50"
+              >
+                Join
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {toast && (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold shadow-2xl">
+            {toast.msg}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // SHARED HEADER BAR
+  // ============================================================================
+  const renderHeader = () => (
+    <header className="shrink-0 bg-slate-900/95 border-b border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={() => {
+            setRoomCode('');
+            setRoom(null);
+            setMessages([]);
+          }}
+          title="Leave Room"
+          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0"
+        >
+          <LogOut className="w-4 h-4" />
+        </button>
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="font-black text-xs sm:text-sm text-amber-400 truncate">{modeCfg.title}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(roomCode);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1600);
+                } catch (e) {
+                  showToast(`Code: ${roomCode}`);
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 font-mono text-[11px] font-bold text-white hover:border-amber-400 shrink-0"
+            >
+              {roomCode}
+              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-slate-400" />}
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <StatusPill />
+            {isHost && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                <Shield className="w-2.5 h-2.5" /> Host
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {isHost && room.phase === 'BIDDING' && (
+          <button
+            type="button"
+            onClick={handleTogglePause}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${
+              room.paused
+                ? 'bg-emerald-500 text-slate-950'
+                : 'bg-slate-800 hover:bg-slate-700 text-amber-300'
+            }`}
+          >
+            {room.paused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{room.paused ? 'Resume' : 'Pause'}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setSoundOn((s) => !s)}
+          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+          title="Toggle Sound"
+        >
+          {soundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowPoolModal(true)}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white"
+        >
+          <List className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden sm:inline">Sets &amp; Pool</span>
+        </button>
+      </div>
+    </header>
+  );
+
+  // ============================================================================
+  // VIEW 2: WAITING ROOM (LOBBY) WITH BUILT-IN LIVE CHAT
+  // ============================================================================
+  if (room.phase === 'LOBBY') {
+    return (
+      <div
+        className="w-full bg-slate-950 text-white flex flex-col overflow-hidden"
+        style={{ height: 'var(--app-h, 100vh)' }}
+      >
+        {renderHeader()}
+
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left: Franchise Selection */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-black">Waiting Room — Pick Your Franchise</h2>
+                <p className="text-xs text-slate-400">
+                  {room.playerOrder?.length || 0} players in auction pool · Share code{' '}
+                  <span className="font-mono font-bold text-amber-300">{roomCode}</span>
+                </p>
+              </div>
+              {isHost ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowLobbySettings((v) => !v)}
+                    className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs flex items-center gap-1.5"
+                  >
+                    <Sliders className="w-3.5 h-3.5" /> Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartAuction}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-lg"
+                  >
+                    <Play className="w-4 h-4 fill-current" /> Start Auction
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-slate-400 mr-1">Timer:</span>
-                  {[5, 8, 10, 15, 20, 30].map((sec) => (
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-slate-800 text-xs font-bold text-slate-300 text-center">
+                  Waiting for Host to start...
+                </div>
+              )}
+            </div>
+
+            {/* Host Editable Lobby Settings Panel */}
+            {isHost && showLobbySettings && (
+              <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-3.5 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-amber-300">Host Pre-Auction Settings</span>
+                  <span className="text-[11px] text-emerald-300 font-bold">
+                    {room.playerOrder?.length || 0} players active
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[5, 10, 15, 20, 30, 45, 60].map((sec) => (
                     <button
                       key={sec}
                       type="button"
-                      onClick={() => {
-                        const next = { ...settings, bidTimerSec: sec };
-                        setSettings(next);
-                        syncRoomPatch({ settings: next });
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black border ${
-                        settings.bidTimerSec === sec
-                          ? 'bg-amber-400 text-slate-950 border-amber-300'
-                          : 'bg-slate-950 text-slate-300 border-slate-700'
+                      onClick={() => handleUpdateLobbySettings({ timerDurationSec: sec })}
+                      className={`px-2.5 py-1 rounded-lg font-black border ${
+                        room.timerDurationSec === sec
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400'
                       }`}
                     >
                       {sec}s
                     </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
-                  {[
-                    { key: 'fillAi', label: 'Fill Empty Teams with AI' },
-                    { key: 'randomizeWithinSets', label: 'Randomize Within Sets' },
-                    { key: 'includeUncapped', label: 'Include Uncapped' },
-                    { key: 'excludeNeverPlayed', label: `Exclude Never Played ${league}` }
-                  ].map((opt) => (
-                    <label key={opt.key} className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(settings[opt.key])}
-                        onChange={(e) => {
-                          const next = { ...settings, [opt.key]: e.target.checked };
-                          setSettings(next);
-                          syncRoomPatch({ settings: next });
-                        }}
-                        className="accent-amber-400"
-                      />
-                      <span className="text-slate-200 font-semibold">{opt.label}</span>
-                    </label>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                    <span className="font-bold text-[11px]">Exclude never played {modeCfg.league}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(room.settings?.excludeNeverPlayed)}
+                      onChange={(e) => handleUpdateLobbySettings({ excludeNeverPlayed: e.target.checked })}
+                      className="accent-amber-400 w-4 h-4"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                    <span className="font-bold text-[11px]">Exclude Uncapped</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(room.settings?.excludeUncapped)}
+                      onChange={(e) => handleUpdateLobbySettings({ excludeUncapped: e.target.checked })}
+                      className="accent-amber-400 w-4 h-4"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                    <span className="font-bold text-[11px]">AI Bots for Unclaimed</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(room.settings?.aiBotsEnabled)}
+                      onChange={(e) => handleUpdateLobbySettings({ aiBotsEnabled: e.target.checked })}
+                      className="accent-sky-400 w-4 h-4"
+                    />
+                  </label>
                 </div>
               </div>
-            ) : null}
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+              {modeCfg.teams.map((t) => {
+                const st = room.teams?.[t.id] || { purse: 0, squadIds: [] };
+                const isMine = st.ownerUid === user?.uid;
+                const taken = Boolean(st.ownerUid && !isMine);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={taken}
+                    onClick={() => handleClaimTeam(t.id)}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      isMine
+                        ? 'border-amber-400 ring-2 ring-amber-400/40 bg-slate-900'
+                        : taken
+                        ? 'border-slate-800 bg-slate-900/50 opacity-60 cursor-not-allowed'
+                        : 'border-slate-800 bg-slate-900 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 mb-1.5">
+                      <span
+                        className="px-2 py-0.5 rounded font-black text-[11px]"
+                        style={{ backgroundColor: t.color, color: t.text }}
+                      >
+                        {t.short}
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-emerald-400">
+                        {formatLakhs(st.purse, modeCfg.currency)}
+                      </span>
+                    </div>
+                    <div className="font-bold text-xs truncate">{t.name}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                      {isMine ? '✓ Your Team' : taken ? st.ownerName : 'Tap to claim'}
+                    </div>
+                    {(st.squadIds || []).length > 0 && (
+                      <div className="text-[10px] text-amber-300/90 font-semibold mt-0.5">
+                        {st.squadIds.length} retained
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="lg:col-span-5 min-h-[220px] flex flex-col">
-            <LiveFeedChat
-              messages={messages}
-              teamsById={teamsById}
-              league={league}
-              onSendChat={handleSendChat}
-              chatFilter={chatFilter}
-              setChatFilter={setChatFilter}
-              title="Waiting Room Live Chat"
-            />
+          {/* Right / Bottom: Built-in Waiting Room Live Chat */}
+          <div className="h-56 lg:h-auto lg:w-80 xl:w-96 shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-900/70 flex flex-col">
+            <div className="shrink-0 px-3 py-2 border-b border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <MessageSquare className="w-3.5 h-3.5" /> Waiting Room Chat
+              </span>
+              <span className="text-[10px] text-slate-400">{messages.length} msgs</span>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+              {messages.map((m) => (
+                <div key={m.id} className="bg-slate-950/80 border border-slate-800/80 rounded-xl px-2.5 py-1.5 text-xs">
+                  <span className="font-black text-amber-400 mr-1">
+                    {m.team ? `[${m.team}] ` : ''}
+                    {m.sender}:
+                  </span>
+                  <span className="text-slate-200 break-words">{m.text}</span>
+                </div>
+              ))}
+              <div ref={chatEndRef} />
+            </div>
+            <form onSubmit={handleSendChat} className="shrink-0 p-2 border-t border-slate-800 flex gap-1.5">
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder="Chat with friends while waiting..."
+                maxLength={160}
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
           </div>
         </div>
 
-        <SetsModal
-          open={setsModalOpen}
-          onClose={() => setSetsModalOpen(false)}
-          league={league}
-          queueIds={queueIds}
-          currentIndex={0}
-          soldLog={soldLog}
-          unsoldIds={unsoldIds}
-        />
-        <InviteModal
-          open={inviteModalOpen}
-          onClose={() => setInviteModalOpen(false)}
-          roomCode={roomCode}
-          league={league}
-          mode={mode}
-          customShareUrl={customShareUrl}
-          setCustomShareUrl={setCustomShareUrl}
-          latencyMs={latencyMs}
-          onToast={showToast}
-        />
-        {toast ? (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-xs shadow-xl">
-            {toast}
-          </div>
-        ) : null}
+        {showPoolModal && (
+          <SetsPoolModal
+            groupedSets={groupedSets}
+            room={room}
+            modeCfg={modeCfg}
+            soldLookup={soldLookup}
+            poolSearch={poolSearch}
+            setPoolSearch={setPoolSearch}
+            onClose={() => setShowPoolModal(false)}
+          />
+        )}
       </div>
     );
   }
 
   // ============================================================================
-  // RENDER: 3. LIVE AUCTION STUDIO (OFFICIAL-ONLY PROGRESSION)
+  // VIEW 3: AUCTION ENDED (WITH ACCELERATED ROUND FOR UNSOLD PLAYERS)
   // ============================================================================
-  const mySquadCount = myTeam ? (myTeam.rosterIds || []).length : 0;
-  const myOsCount = myTeam ? (myTeam.rosterIds || []).reduce((acc, pid) => acc + (PLAYER_MAP[pid]?.isOverseas ? 1 : 0), 0) : 0;
-
-  return (
-    <div className="bg-[#070b14] text-slate-100 flex flex-col overflow-hidden font-sans" style={{ height: 'var(--app-h, 100dvh)' }}>
-      <header className="px-2.5 sm:px-4 py-2 bg-[#0b111e] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <span className="px-2 py-1 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px] shrink-0">
-            {league} {mode === 'MINI_2027' ? '2027' : 'MEGA'}
-          </span>
-          <span className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 font-mono text-[11px] font-black text-amber-300 shrink-0">
-            {roomCode}
-          </span>
-          <span
-            className={`hidden sm:inline-block px-2 py-1 rounded-lg border text-[10px] font-black shrink-0 ${
-              fbEnabled && fbUser ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-            }`}
-          >
-            {fbEnabled && fbUser ? `Live${latencyMs ? ` · ${latencyMs}ms` : ''}` : 'Local'}
-          </span>
-          <span className="text-[11px] font-bold text-slate-300 truncate hidden md:inline">{setProgressText}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setSetsModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-sky-300"
-          >
-            Sets &amp; Pool
-          </button>
-          <button
-            type="button"
-            onClick={() => setSquadsModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-white"
-          >
-            Squads
-          </button>
-          <button
-            type="button"
-            onClick={() => setInviteModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-500 to-amber-500 text-white text-[11px] font-black"
-          >
-            Invite
-          </button>
-          <button
-            type="button"
-            onClick={() => setStackedLayout((v) => !v)}
-            className="hidden lg:inline-flex px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300"
-          >
-            {stackedLayout ? 'Side-by-Side' : 'Stacked'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSoundOn((v) => !v)}
-            className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-bold text-slate-300"
-          >
-            {soundOn ? 'SFX On' : 'Muted'}
-          </button>
-          {isHost ? (
-            <>
+  if (room.phase === 'ENDED') {
+    const unsoldCount = (room.unsoldIds || []).length;
+    return (
+      <div
+        className="w-full bg-slate-950 text-white flex flex-col overflow-hidden"
+        style={{ height: 'var(--app-h, 100vh)' }}
+      >
+        {renderHeader()}
+        <div className="flex-1 overflow-y-auto p-4 max-w-5xl w-full mx-auto space-y-4">
+          <div className="bg-gradient-to-r from-amber-500/20 via-slate-900 to-emerald-500/20 border border-amber-500/30 rounded-2xl p-5 text-center space-y-2">
+            <Trophy className="w-10 h-10 text-amber-400 mx-auto" />
+            <h2 className="text-2xl font-black">{modeCfg.title} Complete!</h2>
+            <p className="text-xs text-slate-300">{unsoldCount} players remained unsold.</p>
+            {isHost && unsoldCount > 0 && room.settings?.acceleratedRound !== false && (
               <button
                 type="button"
-                onClick={() => {
-                  const next = !paused;
-                  setPaused(next);
-                  syncRoomPatch({ paused: next });
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-bold text-amber-300"
+                onClick={handleStartAccelerated}
+                className="mt-2 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-lg"
               >
-                {paused ? 'Resume' : 'Pause'}
+                <RotateCcw className="w-4 h-4" /> Start Accelerated Round ({unsoldCount} Unsold)
               </button>
-              <select
-                value={settings.bidTimerSec}
-                onChange={(e) => {
-                  const next = { ...settings, bidTimerSec: Number(e.target.value) };
-                  setSettings(next);
-                  syncRoomPatch({ settings: next });
-                }}
-                className="bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-[11px] font-bold text-white"
-              >
-                {[5, 8, 10, 15, 20, 30].map((s) => (
-                  <option key={s} value={s}>
-                    {s}s
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : null}
-        </div>
-      </header>
-
-      <div
-        className={`flex-1 min-h-0 p-2 sm:p-3 gap-2.5 overflow-hidden ${
-          stackedLayout ? 'flex flex-col' : 'flex flex-col lg:grid lg:grid-cols-12'
-        }`}
-      >
-        <div className={`${stackedLayout ? 'shrink-0' : 'lg:col-span-7 flex flex-col'} space-y-2 shrink-0`}>
-          {/* 1. COMPACT PLAYER CARD */}
-          <div className="bg-[#0e1525] border border-slate-700/80 rounded-xl p-3 sm:p-3.5 flex items-center justify-between gap-3 min-h-[76px]">
-            {lot.status === 'TRANSITION' ? (
-              <div className="w-full flex items-center justify-center py-2">
-                <span className="text-sm font-bold tracking-wide text-slate-400 animate-pulse">Next player...</span>
-              </div>
-            ) : (
-              <>
-                <div className="min-w-0">
-                  <h2 className="text-lg sm:text-2xl font-black text-white leading-tight truncate">
-                    {currentPlayer ? currentPlayer.name : 'Auction Complete'}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                    <span className="text-xs sm:text-sm font-bold text-amber-300">{currentPlayer ? currentPlayer.role : '—'}</span>
-                    {currentPlayer ? (
-                      <>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono font-black text-sky-300">
-                          {currentPlayer.setCode}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-mono font-bold text-emerald-300">
-                          Base {fmtLakhs(currentPlayer.baseLakhs, league)}
-                        </span>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                {currentPlayer ? (
-                  <div className="text-right shrink-0">
-                    <div className="text-xs sm:text-sm font-black text-white">{currentPlayer.country}</div>
-                    <span
-                      className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-black ${
-                        currentPlayer.isOverseas
-                          ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      }`}
-                    >
-                      {currentPlayer.isOverseas ? 'Overseas' : rules.localLabel}
-                    </span>
-                  </div>
-                ) : null}
-              </>
             )}
           </div>
 
-          {/* 2. YOUR PURSE LEFT (DIRECTLY BELOW PLAYER CARD) */}
-          <div className="bg-[#0b1322] border border-slate-800 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <TeamCrest team={myTeam} size={30} />
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Your Purse Left</div>
-                <div className="text-sm sm:text-base font-mono font-black text-amber-400">
-                  {myTeam ? fmtLakhs(myTeam.purseLakhs, league) : 'Spectating'}
-                </div>
-              </div>
-            </div>
-            {myTeam ? (
-              <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-300">
-                <span>
-                  Squad <strong className="text-white">{mySquadCount}/{rules.maxSquad}</strong>
-                </span>
-                <span>
-                  OS <strong className="text-white">{myOsCount}/{rules.maxOverseas}</strong>
-                </span>
-              </div>
-            ) : null}
-          </div>
-
-          {/* 3. LIVE BID & ACTION BOX (NO HAMMER NOW, NO NEXT SET) */}
-          <div className="bg-[#0e1525] border border-slate-800 rounded-xl p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <TeamCrest team={leadingTeam} size={36} />
-                <div className="min-w-0">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">
-                    {lot.currentBid !== null ? `Leading: ${leadingTeam?.name || lot.highestBidderId}` : 'Opening Bid'}
-                  </div>
-                  <div className="text-xl sm:text-2xl font-mono font-black text-white leading-tight">
-                    {lot.currentBid !== null
-                      ? fmtLakhs(lot.currentBid, league)
-                      : currentPlayer
-                      ? fmtLakhs(currentPlayer.baseLakhs, league)
-                      : '—'}
-                  </div>
-                </div>
-              </div>
-              <AuctionTimer
-                deadlineMs={lot.deadlineMs}
-                paused={paused}
-                status={lot.status}
-                totalSec={settings.bidTimerSec}
-                soundOn={soundOn}
-              />
-            </div>
-
-            <div className="grid grid-cols-12 gap-2">
-              <button
-                type="button"
-                disabled={!myBidCheck.ok}
-                onClick={() =>
-                  myTeamId &&
-                  submitBid({
-                    expectedLotId: lot.lotId,
-                    expectedLotVersion: lot.lotVersion,
-                    teamId: myTeamId,
-                    amountLakhs: nextBidLakhs,
-                    isAi: false
-                  })
-                }
-                style={{ WebkitTapHighlightColor: 'transparent' }}
-                className={`col-span-9 py-2.5 sm:py-3 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition touch-manipulation select-none active:scale-[0.99] ${
-                  myBidCheck.ok ? 'bg-amber-400 hover:bg-amber-300 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <span className="truncate">
-                  {syncingBid
-                    ? 'Syncing...'
-                    : lot.highestBidderId === myTeamId
-                    ? 'Highest Bidder'
-                    : `BID ${fmtLakhs(nextBidLakhs, league)}`}
-                </span>
-                {lot.currentBid !== null && myBidCheck.ok && !syncingBid ? (
-                  <span className="px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] sm:text-xs font-mono shrink-0">
-                    ({fmtIncLakhs(nextIncLakhs, league)})
-                  </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                onClick={handlePass}
-                disabled={
-                  !myTeamId ||
-                  lot.status !== 'LIVE' ||
-                  lot.highestBidderId === myTeamId ||
-                  (lot.passedTeamIds || []).includes(myTeamId)
-                }
-                style={{ WebkitTapHighlightColor: 'transparent' }}
-                className="col-span-3 py-2.5 sm:py-3 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 disabled:opacity-45 text-slate-200 font-black text-xs uppercase touch-manipulation select-none"
-              >
-                Pass
-              </button>
-            </div>
-          </div>
-
-          {/* 4. HORIZONTALLY SCROLLABLE ALL-TEAMS PURSE STRIP (10 IPL INCL. GT & LSG / 8 PSL) */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {teams.map((t) => {
-              const isLead = lot.highestBidderId === t.id;
-              const isMe = t.id === myTeamId;
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {modeCfg.teams.map((t) => {
+              const st = room.teams?.[t.id] || { purse: 0, squadIds: [] };
+              const os = countTeamOS(st.squadIds);
               return (
-                <div
-                  key={t.id}
-                  className={`shrink-0 px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 text-[11px] ${
-                    isLead
-                      ? 'bg-amber-400/20 border-amber-400 text-amber-200'
-                      : isMe
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-                      : 'bg-[#0b111e] border-slate-800 text-slate-300'
-                  }`}
-                >
-                  <TeamCrest team={t} size={18} />
-                  <span className="font-black text-white">{t.short}</span>
-                  <span className="font-mono text-[10px] text-amber-300">{fmtLakhs(t.purseLakhs, league)}</span>
-                  <span className="text-[10px] text-slate-400">({(t.rosterIds || []).length})</span>
+                <div key={t.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="px-2 py-0.5 rounded font-black text-xs"
+                        style={{ backgroundColor: t.color, color: t.text }}
+                      >
+                        {t.short}
+                      </span>
+                      <span className="font-bold text-sm">{t.name}</span>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-emerald-400">
+                      {formatLakhs(st.purse, modeCfg.currency)} left
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {st.squadIds.length} players · {os} overseas
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {st.squadIds.map((s) => {
+                      const p = PLAYER_MAP[s.id];
+                      return p ? (
+                        <span
+                          key={s.id}
+                          className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[11px]"
+                        >
+                          {p.name}{' '}
+                          <span className="text-amber-400 font-mono">
+                            {s.retained ? 'RET' : formatLakhs(s.price, modeCfg.currency)}
+                          </span>
+                        </span>
+                      ) : null;
+                    })}
+                  </div>
                 </div>
               );
             })}
           </div>
         </div>
+      </div>
+    );
+  }
 
-        {/* 5. LIVE FEED & CHAT */}
-        <div className={`${stackedLayout ? 'flex-1 min-h-0' : 'flex-1 min-h-0 lg:col-span-5'}`}>
-          <LiveFeedChat
-            messages={messages}
-            teamsById={teamsById}
-            league={league}
-            onSendChat={handleSendChat}
-            chatFilter={chatFilter}
-            setChatFilter={setChatFilter}
-          />
+  // ============================================================================
+  // VIEW 4: LIVE AUCTION ARENA (HOST-AUTHORITATIVE, ZERO-GLITCH, MOBILE-FIRST)
+  // ============================================================================
+  const isTransition = room.phase === 'TRANSITION';
+  const highTeamMeta = room.highBidderTeam
+    ? modeCfg.teams.find((t) => t.id === room.highBidderTeam)
+    : null;
+  const secsLeft = (remainingMs / 1000).toFixed(1);
+  const maxMs = isTransition ? 1000 : (room.timerDurationSec || 12) * 1000;
+  const pct = Math.min(100, Math.max(0, (remainingMs / maxMs) * 100));
+  const isUrgent = !isTransition && !room.paused && remainingMs <= 3500;
+  const [resType, resName, resTeam, resPrice] = (room.lastResult || '').split('|');
+
+  return (
+    <div
+      className="w-full bg-slate-950 text-white flex flex-col overflow-hidden"
+      style={{ height: 'var(--app-h, 100vh)' }}
+    >
+      {renderHeader()}
+
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+        {/* LEFT / TOP: LIVE STAGE */}
+        <div className="md:w-[56%] flex flex-col min-h-0 shrink-0 p-2.5 sm:p-4 gap-2.5">
+          {/* Spotlight Card */}
+          <div className="relative bg-gradient-to-br from-slate-900 via-[#0d162a] to-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-5 shadow-xl overflow-hidden">
+            {/* Progress Bar */}
+            <div className="absolute top-0 left-0 right-0 h-1.5 bg-slate-800">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  isTransition ? 'bg-emerald-400' : room.paused ? 'bg-sky-400' : isUrgent ? 'bg-red-500' : 'bg-amber-400'
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+
+            {isTransition ? (
+              <div className="py-5 text-center space-y-2">
+                {resType === 'SOLD' ? (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-black uppercase tracking-widest">
+                      <Gavel className="w-3.5 h-3.5" /> SOLD!
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black">{resName}</div>
+                    <div className="text-sm font-bold text-amber-300">
+                      → {resTeam} for {formatLakhs(Number(resPrice), modeCfg.currency)}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-700/60 text-slate-300 text-xs font-black uppercase tracking-widest">
+                      UNSOLD
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black">{resName}</div>
+                  </>
+                )}
+                <div className="text-[11px] text-slate-400 pt-1">
+                  {nextPlayer ? (
+                    <>
+                      Next player: <span className="text-white font-bold">{nextPlayer.name}</span> ({nextPlayer.setCode})
+                    </>
+                  ) : (
+                    'Finalizing auction...'
+                  )}
+                </div>
+              </div>
+            ) : currentPlayer ? (
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                      <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold">
+                        {currentPlayer.setCode} · #{(room.currentIndex || 0) + 1}/{room.playerOrder?.length || 0}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 text-[10px] font-bold">
+                        {currentPlayer.role}
+                      </span>
+                      {currentPlayer.isOS && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                          <Globe className="w-2.5 h-2.5" /> OS
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-xl sm:text-3xl font-black tracking-tight truncate">
+                      {currentPlayer.name}
+                    </h2>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {currentPlayer.country} · Base {formatLakhs(currentPlayer.basePrice, modeCfg.currency)}
+                    </div>
+                  </div>
+
+                  {/* Timer Box */}
+                  <div
+                    className={`shrink-0 flex flex-col items-center justify-center w-16 h-14 rounded-xl border ${
+                      room.paused
+                        ? 'bg-sky-500/15 border-sky-400/50 text-sky-300'
+                        : isUrgent
+                        ? 'bg-red-500/15 border-red-500/50 text-red-400 animate-pulse'
+                        : 'bg-slate-950/90 border-slate-700 text-amber-300'
+                    }`}
+                  >
+                    <Clock className="w-3 h-3 mb-0.5 opacity-80" />
+                    <span className="font-mono font-black text-base leading-none">
+                      {room.paused ? 'HOLD' : `${secsLeft}s`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Current Bid & Leading Team */}
+                <div className="flex items-center justify-between bg-slate-950/80 border border-slate-800 rounded-xl px-3.5 py-2.5">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {room.highBidderTeam ? 'Current Bid' : 'Opening Base'}
+                    </div>
+                    <div className="text-2xl sm:text-3xl font-mono font-black text-amber-400 leading-tight">
+                      {formatLakhs(room.currentBid || currentPlayer.basePrice, modeCfg.currency)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Leading</div>
+                    {highTeamMeta ? (
+                      <div
+                        className="mt-0.5 inline-flex items-center px-2.5 py-1 rounded-lg font-black text-xs shadow"
+                        style={{ backgroundColor: highTeamMeta.color, color: highTeamMeta.text }}
+                      >
+                        {highTeamMeta.short}
+                      </div>
+                    ) : (
+                      <div className="text-xs font-semibold text-slate-500 mt-1">No bids yet</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Your Franchise Purse Bar */}
+          {myTeam && (
+            <div className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <span
+                  className="px-2 py-0.5 rounded font-black text-[11px]"
+                  style={{
+                    backgroundColor: modeCfg.teams.find((t) => t.id === myTeamId)?.color,
+                    color: modeCfg.teams.find((t) => t.id === myTeamId)?.text
+                  }}
+                >
+                  {myTeamId}
+                </span>
+                <span className="font-mono font-black text-emerald-400">
+                  {formatLakhs(myTeam.purse, modeCfg.currency)}
+                </span>
+              </div>
+              <div className="text-slate-400 font-semibold">
+                Squad <span className="text-white">{(myTeam.squadIds || []).length}/{modeCfg.maxSquad}</span> · OS{' '}
+                <span className="text-white">{countTeamOS(myTeam.squadIds)}/{modeCfg.maxOS}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Big Thumb-Friendly Official BID Button */}
+          <button
+            type="button"
+            disabled={!myTeamId || isTransition || room.paused || biddingBusy || room.highBidderTeam === myTeamId}
+            onClick={handlePlaceBid}
+            className="w-full py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-500 text-slate-950 font-black text-base shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition-transform active:scale-[0.98]"
+          >
+            <Zap className="w-5 h-5 fill-current" />
+            {!myTeamId
+              ? 'Spectator Mode (No Team)'
+              : room.highBidderTeam === myTeamId
+              ? 'You Hold the Highest Bid'
+              : `BID ${formatLakhs(nextBidLakhs, modeCfg.currency)}`}
+          </button>
+        </div>
+
+        {/* RIGHT / BOTTOM: FEED / CHAT / SQUADS */}
+        <div className="flex-1 min-h-0 flex flex-col border-t md:border-t-0 md:border-l border-slate-800 bg-slate-900/40">
+          <div className="shrink-0 grid grid-cols-3 border-b border-slate-800 bg-slate-900/90 text-xs font-bold">
+            {[
+              { id: 'feed', label: 'Feed', icon: Gavel },
+              { id: 'chat', label: 'Chat', icon: MessageSquare, badge: unreadChat },
+              { id: 'squads', label: 'Squads', icon: Users }
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition-colors relative ${
+                    active
+                      ? 'border-amber-400 text-amber-300 bg-amber-500/5'
+                      : 'border-transparent text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                  {tab.badge > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[9px] font-black">
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+            {activeTab === 'feed' && (
+              <>
+                {(room.recentFeed || []).length === 0 ? (
+                  <div className="text-center text-xs text-slate-500 py-8">
+                    Permanent SOLD &amp; UNSOLD results will appear here.
+                  </div>
+                ) : (
+                  [...(room.recentFeed || [])].reverse().map((row, i) => {
+                    const [type, name, tid, price] = row.split('|');
+                    return (
+                      <div
+                        key={`${i}_${row}`}
+                        className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                          type === 'SOLD'
+                            ? 'bg-emerald-500/10 border-emerald-500/30'
+                            : 'bg-slate-900 border-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0 truncate">
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-black uppercase mr-1.5 ${
+                              type === 'SOLD' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-200'
+                            }`}
+                          >
+                            {type}
+                          </span>
+                          <span className="font-bold text-white">{name}</span>
+                        </div>
+                        <span className="shrink-0 font-mono font-bold text-emerald-300">
+                          {type === 'SOLD' ? `${tid} · ${formatLakhs(Number(price), modeCfg.currency)}` : '—'}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            )}
+
+            {activeTab === 'chat' && (
+              <>
+                {messages.map((m) => (
+                  <div key={m.id} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                    <span className="font-black text-amber-400 mr-1">
+                      {m.team ? `[${m.team}] ` : ''}
+                      {m.sender}:
+                    </span>
+                    <span className="text-slate-200 break-words">{m.text}</span>
+                  </div>
+                ))}
+                <div ref={chatEndRef} />
+              </>
+            )}
+
+            {activeTab === 'squads' && (
+              <div className="space-y-2">
+                {modeCfg.teams.map((t) => {
+                  const st = room.teams?.[t.id] || { purse: 0, squadIds: [] };
+                  const os = countTeamOS(st.squadIds);
+                  const expanded = selectedSquadTeam === t.id;
+                  return (
+                    <div key={t.id} className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSquadTeam(expanded ? null : t.id)}
+                        className="w-full p-2.5 flex items-center justify-between gap-2 text-xs text-left hover:bg-slate-800/40"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-10 text-center py-0.5 rounded font-black text-[10px] shrink-0"
+                            style={{ backgroundColor: t.color, color: t.text }}
+                          >
+                            {t.short}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{t.name}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {st.ownerName || 'Unclaimed'} · {st.squadIds.length}/{modeCfg.maxSquad} ({os} OS)
+                            </div>
+                          </div>
+                        </div>
+                        <div className="font-mono font-black text-emerald-400 shrink-0">
+                          {formatLakhs(st.purse, modeCfg.currency)}
+                        </div>
+                      </button>
+                      {expanded && (
+                        <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-800 flex flex-wrap gap-1">
+                          {st.squadIds.length === 0 ? (
+                            <span className="text-[11px] text-slate-500">No players yet</span>
+                          ) : (
+                            st.squadIds.map((s) => {
+                              const p = PLAYER_MAP[s.id];
+                              return p ? (
+                                <span
+                                  key={s.id}
+                                  className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px]"
+                                >
+                                  {p.name}{' '}
+                                  <span className="text-amber-400 font-mono">
+                                    {s.retained ? 'RET' : formatLakhs(s.price, modeCfg.currency)}
+                                  </span>
+                                </span>
+                              ) : null;
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {activeTab === 'chat' && (
+            <form onSubmit={handleSendChat} className="shrink-0 p-2 border-t border-slate-800 bg-slate-900 flex gap-1.5">
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder="Type message..."
+                maxLength={160}
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="submit"
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
         </div>
       </div>
 
-      <SetsModal
-        open={setsModalOpen}
-        onClose={() => setSetsModalOpen(false)}
-        league={league}
-        queueIds={queueIds}
-        currentIndex={currentIndex}
-        soldLog={soldLog}
-        unsoldIds={unsoldIds}
-      />
-      <SquadsModal
-        open={squadsModalOpen}
-        onClose={() => setSquadsModalOpen(false)}
-        teams={teams}
-        league={league}
-        soldLog={soldLog}
-      />
-      <InviteModal
-        open={inviteModalOpen}
-        onClose={() => setInviteModalOpen(false)}
-        roomCode={roomCode}
-        league={league}
-        mode={mode}
-        customShareUrl={customShareUrl}
-        setCustomShareUrl={setCustomShareUrl}
-        latencyMs={latencyMs}
-        onToast={showToast}
-      />
-      {toast ? (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-xs shadow-xl">
-          {toast}
+      {showPoolModal && (
+        <SetsPoolModal
+          groupedSets={groupedSets}
+          room={room}
+          modeCfg={modeCfg}
+          soldLookup={soldLookup}
+          poolSearch={poolSearch}
+          setPoolSearch={setPoolSearch}
+          onClose={() => setShowPoolModal(false)}
+        />
+      )}
+
+      {toast && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold shadow-2xl pointer-events-none">
+          {toast.msg}
         </div>
-      ) : null}
+      )}
     </div>
   );
 }
 
-export default function App() {
+// ============================================================================
+// READ-ONLY SETS & POOL MODAL
+// ============================================================================
+function SetsPoolModal({ groupedSets, room, modeCfg, soldLookup, poolSearch, setPoolSearch, onClose }) {
+  const currentId = room.playerOrder?.[room.currentIndex];
+  return (
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+      <div className="w-full max-w-2xl max-h-[85vh] bg-slate-900 border border-slate-700 rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+        <div className="p-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-black text-base">Sets &amp; Player Pool</h3>
+            <p className="text-[11px] text-slate-400">
+              Read-only official {modeCfg.title} order ({room.playerOrder?.length || 0} players)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-3 border-b border-slate-800">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={poolSearch}
+              onChange={(e) => setPoolSearch(e.target.value)}
+              placeholder="Search player, set code (e.g. UBA1, PLAT1), or role..."
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-400"
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {groupedSets.map((set) => (
+            <div key={set.code} className="space-y-1">
+              <div className="sticky top-0 bg-slate-900/95 py-1 flex items-center justify-between text-xs font-black text-amber-400">
+                <span>
+                  {set.code} — {set.name}
+                </span>
+                <span className="text-[10px] text-slate-500">{set.players.length}</span>
+              </div>
+              {set.players.map((p) => {
+                const sold = soldLookup[p.id];
+                const unsold = (room.unsoldIds || []).includes(p.id);
+                const live = room.phase === 'BIDDING' && currentId === p.id;
+                return (
+                  <div
+                    key={p.id}
+                    className={`px-3 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs ${
+                      live
+                        ? 'bg-amber-500/15 border-amber-400'
+                        : sold
+                        ? 'bg-emerald-500/10 border-emerald-500/30'
+                        : 'bg-slate-950 border-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="font-bold text-white">{p.name}</span>
+                      <span className="text-[10px] text-slate-400 ml-1.5">
+                        {p.role} · {p.country}
+                      </span>
+                    </div>
+                    <div className="shrink-0 font-mono text-[11px] font-bold">
+                      {live ? (
+                        <span className="text-amber-300">LIVE</span>
+                      ) : sold ? (
+                        <span className="text-emerald-300">
+                          {sold.teamId} · {formatLakhs(sold.price, modeCfg.currency)}
+                        </span>
+                      ) : unsold ? (
+                        <span className="text-slate-500">UNSOLD</span>
+                      ) : (
+                        <span className="text-slate-400">{formatLakhs(p.basePrice, modeCfg.currency)}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function CricketAuctionApp() {
   return (
     <ErrorBoundary>
-      <CricketAuctionStudio />
+      <CricketAuctionAppInner />
     </ErrorBoundary>
   );
 }
